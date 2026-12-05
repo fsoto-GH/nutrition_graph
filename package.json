@@ -1,9 +1,11 @@
 {
   "name": "fuel-hydration-scheduler",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "type": "module",
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "exports": {
     ".": {
       "types": "./src/planner.d.ts",
