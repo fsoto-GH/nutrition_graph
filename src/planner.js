@@ -265,22 +265,22 @@ function renderChart(targetId, config, events, nutrient, label, unit, color) {
   const grid = [0, 0.5, 1].map((fraction) => {
     const value = maximum * fraction;
     const gy = y(value);
-    return `<line x1="${left}" y1="${gy}" x2="${width - right}" y2="${gy}" stroke="#eeede7" />
-      <text x="${left - 7}" y="${gy + 3}" fill="#9b9d93" font-size="8" text-anchor="end">${formatChartValue(value)}</text>`;
+    return `<line x1="${left}" y1="${gy}" x2="${width - right}" y2="${gy}" class="chart-gridline" />
+      <text x="${left - 7}" y="${gy + 3}" class="chart-axis-label" font-size="8" text-anchor="end">${formatChartValue(value)}</text>`;
   }).join("");
   const markers = eventValues.filter((point) => point.event.kind === "solid").map((point) => (
-    `<circle cx="${x(point.tMin)}" cy="${y(point.value)}" r="3" fill="${color}" stroke="#fffefa" stroke-width="1.5"><title>${escapeHtml(point.event.label)} · ${formatTime(point.tMin)}</title></circle>`
+    `<circle cx="${x(point.tMin)}" cy="${y(point.value)}" r="3" class="chart-marker" stroke-width="1.5"><title>${escapeHtml(point.event.label)} · ${formatTime(point.tMin)}</title></circle>`
   )).join("");
   const targetPoints = targetSamples.map((point) => [point.tMin, point.value]);
-  const svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Cumulative ${label.toLowerCase()} against target">
+  const svg = `<svg viewBox="0 0 ${width} ${height}" style="--series: ${color}" role="img" aria-label="Cumulative ${label.toLowerCase()} against target">
     ${grid}
-    <path d="${chartPath(targetPoints, x, y)}" fill="none" stroke="#a9a798" stroke-width="1.5" stroke-dasharray="4 4" />
-    <path d="${chartPath(actualPoints, x, y)}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" />
+    <path d="${chartPath(targetPoints, x, y)}" class="chart-target" stroke-width="1.5" stroke-dasharray="4 4" />
+    <path d="${chartPath(actualPoints, x, y)}" class="chart-actual" stroke-width="2.2" stroke-linejoin="round" />
     ${markers}
-    <text x="${left}" y="${height - 5}" fill="#9b9d93" font-size="8">0:00</text>
-    <text x="${width - right}" y="${height - 5}" fill="#9b9d93" font-size="8" text-anchor="end">${formatTime(config.durationMin)}</text>
+    <text x="${left}" y="${height - 5}" class="chart-axis-label" font-size="8">0:00</text>
+    <text x="${width - right}" y="${height - 5}" class="chart-axis-label" font-size="8" text-anchor="end">${formatTime(config.durationMin)}</text>
   </svg>
-  <div class="chart-legend"><span><i class="legend-line"></i>Actual</span><span><i class="legend-line legend-dash"></i>Target curve</span></div>`;
+  <div class="chart-legend" style="--series: ${color}"><span><i class="legend-line"></i>Actual</span><span><i class="legend-line legend-dash"></i>Target curve</span></div>`;
   byId(targetId).innerHTML = svg;
 }
 
@@ -344,9 +344,9 @@ function renderFeasible(result, config, mode) {
   byId("diagnostics").hidden = warnings.length === 0;
   byId("diagnostics").innerHTML = warnings.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
   renderSummary(summary, result.solveMs, mode);
-  renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "g", "#2e5144");
-  renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "mg", "#477d9a");
-  renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "ml", "#c99e3b");
+  renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "g", "var(--fhs-carbs)");
+  renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "mg", "var(--fhs-sodium)");
+  renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "ml", "var(--fhs-fluid)");
   renderFuelTimeline(config, result.events);
   renderCueStrip(result.events);
   currentConfig = config;

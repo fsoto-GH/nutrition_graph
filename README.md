@@ -56,6 +56,33 @@ mountPlanner(element, { embedded: true, document: saved, durationMin: projectedM
 const config = rebaseConfig(saved.config, projectedMin);
 ```
 
+## Theming
+
+The planner renders in a shadow root, so page styles do not reach it. Restyle
+it by setting `--fhs-*` custom properties on the host element; they override
+the planner's light defaults (listed at the top of `src/styles.css`).
+
+| Tokens | Controls |
+| --- | --- |
+| `--fhs-font`, `--fhs-font-display`, `--fhs-font-display-weight`, `--fhs-font-mono` | Body, heading, and numeric fonts |
+| `--fhs-text-scale` | Multiplier for every text size (default `1`) |
+| `--fhs-radius` | Corner radius of panels, cards, inputs, and buttons |
+| `--fhs-bg`, `--fhs-surface`, `--fhs-surface-raised`, `--fhs-surface-sunken`, `--fhs-input-bg`, `--fhs-input-border` | Backgrounds and inputs |
+| `--fhs-ink`, `--fhs-text`, `--fhs-muted`, `--fhs-faint`, `--fhs-line`, `--fhs-line-soft` | Text and divider colors |
+| `--fhs-accent`, `--fhs-accent-hover`, `--fhs-accent-soft`, `--fhs-accent-border`, `--fhs-on-accent`, `--fhs-link`, `--fhs-focus`, `--fhs-focus-ring`, `--fhs-highlight-bg`, `--fhs-highlight-border` | Buttons, links, focus, and the bottle card |
+| `--fhs-warn`, `--fhs-warn-text`, `--fhs-warn-bg`, `--fhs-warn-border`, `--fhs-success-text`, `--fhs-success-bg`, `--fhs-success-border` | Status messages and diagnostics |
+| `--fhs-carbs`, `--fhs-sodium`, `--fhs-fluid`, `--fhs-chart-target`, `--fhs-chart-grid` | Chart series |
+| `--fhs-bottle-1` … `--fhs-bottle-3`, `--fhs-bottle-empty`, `--fhs-lane-text`, `--fhs-gel`, `--fhs-chew`, `--fhs-water`, `--fhs-gel-soft`, `--fhs-chew-soft`, `--fhs-bottle-soft`, `--fhs-water-soft` | Timeline lanes and item icons |
+
+```css
+.planner-host {
+  --fhs-font: "Barlow", sans-serif;
+  --fhs-bg: #1e1e1e;
+  --fhs-ink: #fff;
+  --fhs-accent: #4361ee;
+}
+```
+
 The host must validate incoming data, enforce access controls, and report
 persistence errors. The document validator checks structure and input validity;
 it does not independently prove a schedule's mathematical feasibility or

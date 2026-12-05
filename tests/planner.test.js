@@ -111,3 +111,16 @@ test("embedded planners restore independently, invalidate edits, and clean up", 
     }
   }
 });
+
+test("planner colors, fonts, and radius come from overridable theme tokens", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
+  const tokenBlock = css.match(/:host\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(tokenBlock, /--fhs-accent:/);
+  assert.match(tokenBlock, /--fhs-text-scale:/);
+  const rules = css.replace(tokenBlock, "").replace(/@media print[\s\S]*$/, "");
+  assert.deepEqual(rules.match(/#[0-9a-f]{3,8}\b/gi) ?? [], [], "hard-coded colors outside the theme tokens");
+  assert.deepEqual(rules.match(/"(DM Sans|DM Mono|Playfair Display)"/g) ?? [], [], "hard-coded fonts outside the theme tokens");
+  const planner = await readFile(new URL("../src/planner.js", import.meta.url), "utf8");
+  assert.deepEqual(planner.match(/#[0-9a-f]{6}\b/gi) ?? [], [], "hard-coded colors in rendered markup");
+});
