@@ -1,8 +1,16 @@
 {
   "name": "fuel-hydration-scheduler",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.1",
   "type": "module",
+  "files": ["src"],
+  "exports": {
+    ".": {
+      "types": "./src/planner.d.ts",
+      "import": "./src/planner.js"
+    },
+    "./document": "./src/document.js"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -10,9 +18,10 @@
     "test": "node --test"
   },
   "dependencies": {
-    "highs": "^1.16.0"
+    "highs": "1.16.0"
   },
   "devDependencies": {
+    "happy-dom": "^21.0.4",
     "vite": "^6.4.1"
   }
 }

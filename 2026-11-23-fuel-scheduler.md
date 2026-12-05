@@ -3,10 +3,10 @@
 *Written 11/23/2026 from a Coach Claude session. Audience: whoever builds this (Fernando or a coding session).*
 
 ## Goal
-Given a stint (duration, carry setup, consumables, targets), output a timed schedule of sips, gels, chews and water that keeps **cumulative carbs, sodium and fluid** close to their target curves while respecting gut and inventory constraints. Output a chart, a cue strip and Coros alert times.
+Given a split (duration, carry setup, consumables, targets), output a timed schedule of sips, gels, chews and water that keeps **cumulative carbs, sodium and fluid** close to their target curves while respecting gut and inventory constraints. Output a chart, a cue strip and Coros alert times.
 
 ## Context (why)
-- Mishigami 2027 stints are 100–115 mi / ~6–8 h without a planned stop.
+- Mishigami 2027 splits are 100–115 mi / ~6–8 h without a planned stop.
 - Carry: 1× 24 oz (710 ml) + 2× 21 oz (621 ml) Bivo bottles + 2 L vest = **3,952 ml**.
 - Fuel: Formula 369 (30 g carbs, 200 mg Na per scoop, 1:1 glucose:fructose) + 369 Electrolyte Booster (~500 mg Na/scoop); gels (30/45 g); possibly PF 60 g chews.
 - Targets: ~70 g/h carbs now, gut-training toward 90+; sodium ~600–900 mg/h; fluid = sweat rate − allowed deficit (sweat rate TBD from tests; 2% of 69 kg race weight = 1.4 L allowed deficit).
@@ -34,7 +34,7 @@ Suggested TS shape:
 ```ts
 type Item = { id: string; carbs: number; sodium: number; fluid: number;
   stock: number; divisible?: number; waterNeededMl?: number; minGapMin?: number; source?: 'bottle'|'vest'|'pocket' };
-type Stint = { durationMin: number; slotMin: number; targets: { carbsGph: number; sodiumMgph: number; fluidMlph: number };
+type Split = { durationMin: number; slotMin: number; targets: { carbsGph: number; sodiumMgph: number; fluidMlph: number };
   items: Item[]; concCapPct: number; rollingWindowMin: number };
 type Event = { tMin: number; itemId: string; qty: number };
 ```

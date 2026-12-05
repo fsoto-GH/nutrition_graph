@@ -25,7 +25,7 @@ export function isInRollingWindow(eventMin, endMin, windowMin) {
 
 export function validateConfig(config) {
   const errors = [];
-  if (!Number.isFinite(config.durationMin) || config.durationMin <= 0) errors.push("Enter a stint duration greater than zero.");
+  if (!Number.isFinite(config.durationMin) || config.durationMin <= 0) errors.push("Enter a split duration greater than zero.");
   if (!Number.isInteger(config.slotMin) || config.slotMin <= 0) errors.push("Sip cadence must be a positive whole number of minutes.");
   if (!Number.isFinite(config.offsetMin) || config.offsetMin <= 0 || config.offsetMin >= config.slotMin) errors.push("Solid offset must be greater than zero and less than the sip cadence.");
   if (!Array.isArray(config.bottles) || config.bottles.length === 0 || config.bottles.some((bottle) => !Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0)) errors.push("Enter a positive volume for each bottle.");

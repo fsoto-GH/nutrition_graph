@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Window } from "happy-dom";
+import { createServer } from "vite";
+import { createPlanDocument } from "../src/document.js";
+
+test("embedded planners restore independently, invalidate edits, and clean up", async () => {
+  const window = new Window({ url: "http://localhost:5173/" });
+  const previous = {};
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  for (const key of ["window", "document", "HTMLElement", "DOMParser", "AbortController", "Event"]) {
+    previous[key] = globalThis[key];
+    globalThis[key] = window[key];
+  }
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  const server = await createServer({ configFile: false, server: { middlewareMode: true } });
+  try {
+    const { mountPlanner } = await server.ssrLoadModule("/src/planner.js");
+    const firstHost = window.document.createElement("div");
+    const secondHost = window.document.createElement("div");
+    window.document.body.append(firstHost, secondHost);
+    let changes = 0;
+    const first = mountPlanner(firstHost, {
+      embedded: true,
+      durationMin: 361,
+      defaults: { slotMin: 10, offsetMin: 5, solidGapMin: 20 },
+      onChange: () => { changes += 1; },
+    });
+    const second = mountPlanner(secondHost, { durationMin: 60 });
+    assert.equal(Number(firstHost.shadowRoot.getElementById("duration").value), 361);
+    assert.equal(firstHost.shadowRoot.querySelector(".topbar"), null);
+    assert.equal(firstHost.shadowRoot.getElementById("solid-gap").closest("details").open, false);
+    assert.equal(secondHost.shadowRoot.getElementById("duration").value, "1");
+    assert.match(secondHost.shadowRoot.querySelector(".setup-panel").textContent, /YOUR SPLIT/);
+    assert.match(secondHost.shadowRoot.querySelector(".timeline-scroll").getAttribute("aria-label"), /full split/);
+    assert.throws(() => mountPlanner(firstHost), /already mounted/);
+    const invalidHost = window.document.createElement("div");
+    assert.throws(() => mountPlanner(invalidHost, { defaults: { slotMin: 5, offsetMin: 5 } }), /defaults/);
+    const recovered = mountPlanner(invalidHost);
+    recovered.destroy();
+
+    const input = firstHost.shadowRoot.getElementById("solid-gap");
+    input.value = "25";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(changes, 1);
+    assert.equal(secondHost.shadowRoot.getElementById("solid-gap").value, "30");
+    assert.throws(() => first.getDocument(), /Optimize/);
+
+    first.destroy();
+    assert.throws(() => first.getDocument(), /destroyed/);
+    const config = {
+      durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30,
+      bottles: [{ volumeMl: 710 }], carbsPerBottle: 105, sodiumPerBottle: 1200,
+      sipsPerBottle: 12, vestVolumeMl: 2000, vestSipMl: 30,
+      concentrationCapPct: 12, rollingWindowMin: 60,
+      targets: [{ startMin: 0, endMin: 60, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }],
+      solids: [
+        { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30, greedy: true },
+        { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, waterNeededMl: 500, minGapMin: 30 },
+        { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
+      ],
+    };
+    const saved = createPlanDocument(config, {
+      status: "feasible",
+      events: [{ kind: "water", tMin: 0, itemId: "vest", label: "Vest water", qty: 1, carbs: 0, sodium: 0, fluid: 30 }],
+      solveMs: 1,
+    });
+    const restored = mountPlanner(firstHost, { document: saved });
+    first.destroy();
+    assert.deepEqual(restored.getDocument(), saved);
+    assert.equal(firstHost.shadowRoot.getElementById("results").dataset.state, "feasible");
+    let copied = "";
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text) => { copied = text; } },
+    });
+    firstHost.shadowRoot.getElementById("copy-alerts").click();
+    assert.match(copied, /^FUEL & HYDRATION CUE STRIP · 1 HOUR SPLIT\n/);
+    assert.match(copied, /Vest water: 30 ml/);
+    firstHost.shadowRoot.getElementById("reset-targets").click();
+    assert.throws(() => restored.getDocument(), /Optimize/);
+    restored.destroy();
+    second.destroy();
+    assert.equal(firstHost.shadowRoot.childElementCount, 0);
+    assert.equal(secondHost.shadowRoot.childElementCount, 0);
+  } finally {
+    await server.close();
+    window.happyDOM.abort();
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});

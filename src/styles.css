@@ -1,4 +1,4 @@
-:root {
+:host {
   font-family: "DM Sans", "Segoe UI", sans-serif;
   color: #242820;
   background: #f5f4ef;
@@ -17,7 +17,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; background: #f5f4ef; }
+:host { display: block; min-width: 0; background: #f5f4ef; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 .app-shell { width: min(1110px, calc(100% - 48px)); margin: 0 auto; }

@@ -7,9 +7,11 @@ import {
   diagnoseTargets,
   getBottleEvents,
   summarizeSchedule,
+  validateConfig,
   waterNeededForCarbs,
 } from "../src/scheduler.js";
 import { buildLinearModel, optimizeSchedule } from "../src/optimizer.js";
+import { createPlanDocument, validatePlanDocument } from "../src/document.js";
 
 function makeConfig(overrides = {}) {
   const durationMin = overrides.durationMin ?? 360;
@@ -35,6 +37,44 @@ function makeConfig(overrides = {}) {
     ...overrides,
   };
 }
+
+test("optimized plans round-trip as versioned documents without sharing mutable state", async () => {
+  const config = makeConfig();
+  const result = optimizeSchedule(config, await loadHighs());
+  const document = createPlanDocument(config, result);
+  const restored = validatePlanDocument(JSON.parse(JSON.stringify(document)));
+
+  assert.equal(restored.schemaVersion, 1);
+  assert.equal(restored.solverVersion, "highs-js-1.16.0");
+  assert.deepEqual(restored.events, result.events);
+  config.solids[0].stock = 0;
+  assert.equal(document.config.solids[0].stock, 3);
+});
+
+test("saved plans reject unsupported versions, malformed events, and infeasible results", () => {
+  const config = makeConfig();
+  const result = { status: "feasible", events: [], solveMs: 1 };
+  const document = createPlanDocument(config, result);
+
+  assert.throws(() => validatePlanDocument({ ...document, schemaVersion: 2 }), /version/);
+  assert.throws(() => validatePlanDocument({
+    ...document,
+    events: [{ kind: "solid", tMin: -1 }],
+  }), /invalid event/);
+  assert.throws(() => createPlanDocument(config, { status: "infeasible" }), /feasible/);
+  document.config.targets[0].endMin = 30;
+  assert.throws(() => validatePlanDocument(document), /contiguous/);
+});
+
+test("validation refers to splits in duration and coverage errors", () => {
+  const config = makeConfig();
+  assert.ok(validateConfig({ ...config, durationMin: 0 }).includes("Enter a split duration greater than zero."));
+  const partialConfig = { ...config, targets: config.targets.slice(0, -1) };
+  assert.throws(
+    () => createPlanDocument(partialConfig, { status: "feasible", events: [], solveMs: 1 }),
+    /Nutrition targets must cover the entire split\./,
+  );
+});
 
 test("solid water guidance scales with the entered carbohydrate amount", () => {
   assert.equal(waterNeededForCarbs(30), 250);
