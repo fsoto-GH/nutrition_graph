@@ -6,12 +6,14 @@ import {
   createDefaultTargets,
   diagnoseTargets,
   getBottleEvents,
+  rebaseConfig,
+  rebaseTargets,
   summarizeSchedule,
   validateConfig,
   waterNeededForCarbs,
 } from "../src/scheduler.js";
 import { buildLinearModel, optimizeSchedule } from "../src/optimizer.js";
-import { createPlanDocument, validatePlanDocument } from "../src/document.js";
+import { createPlanDocument, isPlanStale, validatePlanDocument } from "../src/document.js";
 
 function makeConfig(overrides = {}) {
   const durationMin = overrides.durationMin ?? 360;
@@ -234,4 +236,39 @@ test("T5 reports when the concentration cap exceeds available fluid", async () =
 
   assert.equal(result.status, "infeasible");
   assert.ok(result.issues.some((issue) => issue.code === "concentration-capacity"));
+});
+
+test("rebasing targets keeps each hour's rates when the split gets longer or shorter", () => {
+  const targets = [
+    { startMin: 0, endMin: 60, carbsGph: 60, sodiumMgph: 500, fluidMlph: 500 },
+    { startMin: 60, endMin: 120, carbsGph: 80, sodiumMgph: 700, fluidMlph: 600 },
+    { startMin: 120, endMin: 150, carbsGph: 90, sodiumMgph: 800, fluidMlph: 700 },
+  ];
+  const longer = rebaseTargets(targets, 200);
+  assert.deepEqual(longer.map((t) => [t.startMin, t.endMin, t.carbsGph]), [[0, 60, 60], [60, 120, 80], [120, 180, 90], [180, 200, 90]]);
+  const shorter = rebaseTargets(targets, 90);
+  assert.deepEqual(shorter.map((t) => [t.startMin, t.endMin, t.carbsGph, t.sodiumMgph]), [[0, 60, 60, 500], [60, 90, 80, 700]]);
+  assert.deepEqual(rebaseTargets([], 30), [{ startMin: 0, endMin: 30, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }]);
+  assert.throws(() => rebaseTargets(targets, 0), /between 1 minute and 24 hours/);
+  assert.throws(() => rebaseTargets(targets, 1441), /between 1 minute and 24 hours/);
+});
+
+test("rebased configs stay valid, keep inventory, and do not mutate the original", () => {
+  const config = makeConfig();
+  const rebased = rebaseConfig(config, 370);
+  assert.equal(rebased.durationMin, 370);
+  assert.deepEqual(rebased.targets, makeConfig({ durationMin: 370 }).targets);
+  assert.deepEqual(rebased.solids, config.solids);
+  assert.equal(config.durationMin, 360);
+  assert.equal(config.targets.at(-1).endMin, 360);
+  assert.deepEqual(validateConfig(rebased), []);
+  assert.equal(buildGreedySchedule(rebased).status, "feasible");
+});
+
+test("saved plans report stale when the split duration changes", async () => {
+  const config = makeConfig();
+  const document = createPlanDocument(config, optimizeSchedule(config, await loadHighs()));
+  assert.equal(isPlanStale(document, 360), false);
+  assert.equal(isPlanStale(document, 380), true);
+  assert.throws(() => isPlanStale({ schemaVersion: 99 }, 360), /Unsupported/);
 });

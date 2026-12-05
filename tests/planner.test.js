@@ -80,6 +80,23 @@ test("embedded planners restore independently, invalidate edits, and clean up", 
     firstHost.shadowRoot.getElementById("reset-targets").click();
     assert.throws(() => restored.getDocument(), /Optimize/);
     restored.destroy();
+
+    const customRates = { ...saved, config: { ...saved.config, targets: [{ ...saved.config.targets[0], carbsGph: 80 }] } };
+    const sameDuration = mountPlanner(firstHost, { embedded: true, document: customRates, durationMin: 60 });
+    assert.equal(firstHost.shadowRoot.getElementById("results").dataset.state, "feasible");
+    assert.equal(sameDuration.getDocument().config.targets[0].carbsGph, 80);
+    sameDuration.destroy();
+
+    const rebasedPlanner = mountPlanner(firstHost, { embedded: true, document: customRates, durationMin: 150 });
+    const rows = [...firstHost.shadowRoot.querySelectorAll("#target-rows tr")];
+    assert.equal(firstHost.shadowRoot.getElementById("duration").value, "150");
+    assert.deepEqual(rows.map((row) => [Number(row.dataset.start), Number(row.dataset.end)]), [[0, 60], [60, 120], [120, 150]]);
+    assert.ok(rows.every((row) => row.querySelector('[data-rate="carbsGph"]').value === "80"));
+    assert.notEqual(firstHost.shadowRoot.getElementById("results").dataset.state, "feasible");
+    assert.match(firstHost.shadowRoot.textContent, /Split time changed \(1:00 → 2:30\)/);
+    assert.throws(() => rebasedPlanner.getDocument(), /Optimize/);
+    rebasedPlanner.destroy();
+    assert.throws(() => mountPlanner(firstHost, { document: customRates, durationMin: 2000 }), /24 hours/);
     second.destroy();
     assert.equal(firstHost.shadowRoot.childElementCount, 0);
     assert.equal(secondHost.shadowRoot.childElementCount, 0);

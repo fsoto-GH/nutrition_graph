@@ -36,6 +36,26 @@ throws if the inputs have changed or optimization has not succeeded. To reopen a
 plan, pass it as `options.document`; it is rendered without re-solving. An
 unsupported or malformed document throws rather than silently resetting.
 
+Hourly target rates and inventory are the plan's source of truth; the timed
+schedule is solved for one split duration. When the split's projected time
+changes (for example after a pace edit), pass the saved document together with
+the new `durationMin`. The planner re-cuts the hourly targets to the new
+duration, keeping each hour's rates, keeps the inventory and settings, and
+drops the old schedule: `getDocument` throws until the plan is optimized
+again. Without `durationMin`, the saved plan opens as it was saved.
+
+```js
+import { isPlanStale, mountPlanner, rebaseConfig } from "fuel-hydration-scheduler";
+
+if (isPlanStale(saved, projectedMin)) {
+  // e.g. show "Pace changed: re-optimize" on the split
+}
+mountPlanner(element, { embedded: true, document: saved, durationMin: projectedMin });
+
+// Without mounting, e.g. to recompute hourly targets for a summary:
+const config = rebaseConfig(saved.config, projectedMin);
+```
+
 The host must validate incoming data, enforce access controls, and report
 persistence errors. The document validator checks structure and input validity;
 it does not independently prove a schedule's mathematical feasibility or

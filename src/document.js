@@ -1,4 +1,4 @@
-import { validateConfig } from "./scheduler.js";
+import { durationsDiffer, validateConfig } from "./scheduler.js";
 
 export const PLAN_SCHEMA_VERSION = 1;
 export const SOLVER_VERSION = "highs-js-1.16.0";
@@ -50,6 +50,15 @@ export function validatePlanDocument(document) {
     }
   }
   return document;
+}
+
+/**
+ * True when a saved plan's schedule was solved for a different split duration
+ * (e.g. the rider's pace changed after optimizing). Its targets and inventory
+ * still apply; only the timed events need optimizing again.
+ */
+export function isPlanStale(document, durationMin) {
+  return durationsDiffer(validatePlanDocument(document).config.durationMin, durationMin);
 }
 
 export function createPlanDocument(config, result) {

@@ -58,6 +58,11 @@ export interface NutritionPlanDocument {
 
 export interface PlannerOptions {
   embedded?: boolean;
+  /**
+   * The split's current projected duration. With `document`, a different
+   * value re-cuts the saved hourly targets to this duration (rates and
+   * inventory kept) and drops the saved schedule until it is optimized again.
+   */
   durationMin?: number;
   defaults?: {
     slotMin?: number;
@@ -73,5 +78,17 @@ export interface PlannerInstance {
   getDocument(): NutritionPlanDocument;
   destroy(): void;
 }
+
+/** True when a saved plan's schedule was solved for a different split duration. */
+export function isPlanStale(document: NutritionPlanDocument, durationMin: number): boolean;
+
+/** Hourly target segments covering `durationMin`, each keeping the rate of the old segment it starts in. */
+export function rebaseTargets(
+  targets: Array<Partial<Pick<NutritionTarget, "startMin" | "endMin">> & Pick<NutritionTarget, "carbsGph" | "sodiumMgph" | "fluidMlph">>,
+  durationMin: number,
+): NutritionTarget[];
+
+/** A copy of `config` fitted to a new split duration; inventory and settings unchanged. */
+export function rebaseConfig(config: NutritionConfig, durationMin: number): NutritionConfig;
 
 export function mountPlanner(host: HTMLElement, options?: PlannerOptions): PlannerInstance;

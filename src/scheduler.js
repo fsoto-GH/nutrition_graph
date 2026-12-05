@@ -1,4 +1,4 @@
-export function createDefaultTargets(durationMin, rates = { carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }) {
+export function createDefaultTargets(durationMin, rates = DEFAULT_TARGET_RATES) {
   const segments = [];
   for (let startMin = 0; startMin < durationMin; startMin += 60) {
     segments.push({
@@ -8,6 +8,44 @@ export function createDefaultTargets(durationMin, rates = { carbsGph: 70, sodium
     });
   }
   return segments;
+}
+
+export const DEFAULT_TARGET_RATES = Object.freeze({ carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 });
+export const MAX_DURATION_MIN = 1440;
+const DURATION_EPSILON_MIN = 1e-6;
+
+/**
+ * Re-cut hourly target segments for a new split duration, keeping the rates.
+ * Each new hour takes the rates of the old segment that contained its start
+ * minute; hours past the old end repeat the last segment's rates. Rates are
+ * the source of truth, so a pace change never invalidates them.
+ */
+export function rebaseTargets(targets, durationMin) {
+  if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > MAX_DURATION_MIN) {
+    throw new Error("Duration must be between 1 minute and 24 hours.");
+  }
+  const old = Array.isArray(targets) ? targets : [];
+  return createDefaultTargets(durationMin).map((segment) => {
+    const source = old.find((target) => segment.startMin >= target.startMin && segment.startMin < target.endMin)
+      || old[old.length - 1]
+      || DEFAULT_TARGET_RATES;
+    return {
+      ...segment,
+      carbsGph: source.carbsGph,
+      sodiumMgph: source.sodiumMgph,
+      fluidMlph: source.fluidMlph,
+    };
+  });
+}
+
+/** A copy of `config` fitted to a new split duration. Inventory and settings are unchanged. */
+export function rebaseConfig(config, durationMin) {
+  return { ...config, durationMin, targets: rebaseTargets(config.targets, durationMin) };
+}
+
+/** True when a saved schedule was solved for a different split duration. */
+export function durationsDiffer(savedDurationMin, durationMin) {
+  return Math.abs(savedDurationMin - durationMin) > DURATION_EPSILON_MIN;
 }
 
 export function targetCumulative(segments, minute, nutrient) {

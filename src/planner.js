@@ -2,9 +2,13 @@ import loadHighs from "highs";
 import highsWasmUrl from "highs/runtime?url";
 import {
   buildGreedySchedule,
-  createDefaultTargets,
+  DEFAULT_TARGET_RATES,
   diagnoseTargets,
+  durationsDiffer,
   formatTime,
+  MAX_DURATION_MIN,
+  rebaseConfig,
+  rebaseTargets,
   summarizeSchedule,
   targetCumulative,
   validateConfig,
@@ -14,6 +18,9 @@ import { optimizeSchedule } from "./optimizer.js";
 import { createPlanDocument, validatePlanDocument } from "./document.js";
 import template from "./planner.html?raw";
 import styles from "./styles.css?inline";
+
+export { isPlanStale } from "./document.js";
+export { rebaseConfig, rebaseTargets } from "./scheduler.js";
 
 const plannerRoots = new WeakMap();
 const activeHosts = new WeakSet();
@@ -70,23 +77,25 @@ function durationValue() {
   return Math.round((options.embedded ? value : value * 60) * 1e8) / 1e8;
 }
 
-function renderTargetRows(durationMin, rates = null) {
-  const tbody = byId("target-rows");
-  const oldRates = rates || [...tbody.querySelectorAll("tr")].map((row) => ({
+function readTargetRows() {
+  return [...byId("target-rows").querySelectorAll("tr")].map((row) => ({
+    startMin: Number(row.dataset.start),
+    endMin: Number(row.dataset.end),
     carbsGph: Number(row.querySelector('[data-rate="carbsGph"]').value),
     sodiumMgph: Number(row.querySelector('[data-rate="sodiumMgph"]').value),
     fluidMlph: Number(row.querySelector('[data-rate="fluidMlph"]').value),
   }));
-  const defaults = { carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 };
-  const segments = createDefaultTargets(durationMin, defaults);
-  tbody.innerHTML = segments.map((segment, index) => {
-    const previous = oldRates[index] || oldRates[oldRates.length - 1] || defaults;
+}
+
+function renderTargetRows(durationMin, targets = null) {
+  const segments = rebaseTargets(targets || readTargetRows(), durationMin);
+  byId("target-rows").innerHTML = segments.map((segment, index) => {
     const label = `${formatTime(segment.startMin)}–${formatTime(segment.endMin)}`;
     return `<tr data-start="${segment.startMin}" data-end="${segment.endMin}">
       <td>${label}</td>
-      <td><input data-rate="carbsGph" type="number" min="0" step="any" value="${escapeAttribute(previous.carbsGph)}" aria-label="Carbohydrate target for hour ${index + 1}"></td>
-      <td><input data-rate="sodiumMgph" type="number" min="0" step="any" value="${escapeAttribute(previous.sodiumMgph)}" aria-label="Sodium target for hour ${index + 1}"></td>
-      <td><input data-rate="fluidMlph" type="number" min="0" step="any" value="${escapeAttribute(previous.fluidMlph)}" aria-label="Fluid target for hour ${index + 1}"></td>
+      <td><input data-rate="carbsGph" type="number" min="0" step="any" value="${escapeAttribute(segment.carbsGph)}" aria-label="Carbohydrate target for hour ${index + 1}"></td>
+      <td><input data-rate="sodiumMgph" type="number" min="0" step="any" value="${escapeAttribute(segment.sodiumMgph)}" aria-label="Sodium target for hour ${index + 1}"></td>
+      <td><input data-rate="fluidMlph" type="number" min="0" step="any" value="${escapeAttribute(segment.fluidMlph)}" aria-label="Fluid target for hour ${index + 1}"></td>
     </tr>`;
   }).join("");
 }
@@ -105,13 +114,7 @@ function readConfig() {
   if (!bottleVolumes.length || bottleVolumes.some((volume) => !Number.isFinite(volume) || volume <= 0)) {
     throw new Error("Bottle volumes must be positive numbers separated by commas.");
   }
-  const targets = [...byId("target-rows").querySelectorAll("tr")].map((row) => ({
-    startMin: Number(row.dataset.start),
-    endMin: Number(row.dataset.end),
-    carbsGph: Number(row.querySelector('[data-rate="carbsGph"]').value),
-    sodiumMgph: Number(row.querySelector('[data-rate="sodiumMgph"]').value),
-    fluidMlph: Number(row.querySelector('[data-rate="fluidMlph"]').value),
-  }));
+  const targets = readTargetRows();
   const config = {
     durationMin,
     slotMin: numberValue("slot", "Sip cadence"),
@@ -358,11 +361,16 @@ function setBusy(isBusy) {
 
 byId("duration").addEventListener("change", () => {
   const duration = durationValue();
-  if (Number.isFinite(duration) && duration > 0) renderTargetRows(duration);
+  if (Number.isFinite(duration) && duration >= 1 && duration <= MAX_DURATION_MIN) renderTargetRows(duration);
 }, listenerOptions);
 
 byId("reset-targets").addEventListener("click", () => {
-  renderTargetRows(durationValue(), [{ carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }]);
+  const duration = durationValue();
+  if (!Number.isFinite(duration) || duration < 1 || duration > MAX_DURATION_MIN) {
+    showStatus("Enter a split duration between 1 minute and 24 hours before resetting targets.");
+    return;
+  }
+  renderTargetRows(duration, [DEFAULT_TARGET_RATES]);
   markChanged();
 }, listenerOptions);
 
@@ -530,17 +538,27 @@ function restoreConfig(config) {
 }
 
 try {
+  const requestedDurationMin = options.durationMin;
+  if (requestedDurationMin != null
+    && (!Number.isFinite(requestedDurationMin) || requestedDurationMin < 1 || requestedDurationMin > MAX_DURATION_MIN)) {
+    throw new Error("Duration must be between 1 minute and 24 hours.");
+  }
   if (options.document) {
     const saved = validatePlanDocument(options.document);
-    restoreConfig(saved.config);
-    currentDocument = JSON.parse(JSON.stringify(saved));
-    renderFeasible(saved, saved.config, "optimizer");
-    showStatus("Saved plan loaded. Optimize again after changing inputs.", "success");
-  } else {
-    const durationMin = options.durationMin ?? 360;
-    if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 1440) {
-      throw new Error("Duration must be between 1 minute and 24 hours.");
+    if (requestedDurationMin != null && durationsDiffer(saved.config.durationMin, requestedDurationMin)) {
+      // The split's projected time changed since this plan was optimized.
+      // Keep the rates and inventory, re-cut the hourly targets, and drop the
+      // timed schedule: it was solved for the old duration.
+      restoreConfig(rebaseConfig(saved.config, requestedDurationMin));
+      showStatus(`Split time changed (${formatTime(saved.config.durationMin)} → ${formatTime(requestedDurationMin)}). Targets and inventory were kept; optimize again to update the schedule.`);
+    } else {
+      restoreConfig(saved.config);
+      currentDocument = JSON.parse(JSON.stringify(saved));
+      renderFeasible(saved, saved.config, "optimizer");
+      showStatus("Saved plan loaded. Optimize again after changing inputs.", "success");
     }
+  } else {
+    const durationMin = requestedDurationMin ?? 360;
     byId("duration").value = String(options.embedded ? durationMin : durationMin / 60);
     for (const [key, id] of [["slotMin", "slot"], ["offsetMin", "offset"], ["solidGapMin", "solid-gap"]]) {
       if (options.defaults?.[key] != null) byId(id).value = String(options.defaults[key]);
@@ -551,7 +569,7 @@ try {
     if (!Number.isInteger(slot) || slot < 1 || slot > 60 || offset < 0.01 || offset >= slot || gap < 0 || gap > 180) {
       throw new Error("Invalid cadence or spacing defaults.");
     }
-    renderTargetRows(durationMin, [{ carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }]);
+    renderTargetRows(durationMin, [DEFAULT_TARGET_RATES]);
   }
 } catch (error) {
   controller.abort();
