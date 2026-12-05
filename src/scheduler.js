@@ -1,0 +1,279 @@
+export function createDefaultTargets(durationMin, rates = { carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }) {
+  const segments = [];
+  for (let startMin = 0; startMin < durationMin; startMin += 60) {
+    segments.push({
+      startMin,
+      endMin: Math.min(startMin + 60, durationMin),
+      ...rates,
+    });
+  }
+  return segments;
+}
+
+export function targetCumulative(segments, minute, nutrient) {
+  const rateKey = { carbs: "carbsGph", sodium: "sodiumMgph", fluid: "fluidMlph" }[nutrient];
+  return segments.reduce((total, segment) => {
+    const elapsed = Math.max(0, Math.min(minute, segment.endMin) - segment.startMin);
+    return total + (elapsed / 60) * segment[rateKey];
+  }, 0);
+}
+
+export function isInRollingWindow(eventMin, endMin, windowMin) {
+  if (eventMin > endMin) return false;
+  return endMin < windowMin || eventMin > endMin - windowMin;
+}
+
+export function validateConfig(config) {
+  const errors = [];
+  if (!Number.isFinite(config.durationMin) || config.durationMin <= 0) errors.push("Enter a stint duration greater than zero.");
+  if (!Number.isInteger(config.slotMin) || config.slotMin <= 0) errors.push("Sip cadence must be a positive whole number of minutes.");
+  if (!Number.isFinite(config.offsetMin) || config.offsetMin <= 0 || config.offsetMin >= config.slotMin) errors.push("Solid offset must be greater than zero and less than the sip cadence.");
+  if (!Array.isArray(config.bottles) || config.bottles.length === 0 || config.bottles.some((bottle) => !Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0)) errors.push("Enter a positive volume for each bottle.");
+  if (!Number.isInteger(config.sipsPerBottle) || config.sipsPerBottle <= 0) errors.push("Sips per bottle must be a positive whole number.");
+  if (!Number.isFinite(config.carbsPerBottle) || config.carbsPerBottle < 0 || !Number.isFinite(config.sodiumPerBottle) || config.sodiumPerBottle < 0) errors.push("Bottle nutrients must be non-negative numbers.");
+  if (!Number.isFinite(config.vestVolumeMl) || config.vestVolumeMl < 0 || !Number.isFinite(config.vestSipMl) || config.vestSipMl <= 0) errors.push("Vest capacity must be non-negative and the reference sip size must be positive.");
+  if (!Number.isFinite(config.solidGapMin) || config.solidGapMin < 0 || !Number.isFinite(config.rollingWindowMin) || config.rollingWindowMin <= 0) errors.push("Spacing must be non-negative and the rolling window must be positive.");
+  if (!Array.isArray(config.targets) || config.targets.length === 0) errors.push("Add at least one hourly target.");
+  else if (config.targets.some((segment) => ["carbsGph", "sodiumMgph", "fluidMlph"].some((key) => !Number.isFinite(segment[key]) || segment[key] < 0))) errors.push("Target rates must be non-negative numbers.");
+  if (!Number.isFinite(config.concentrationCapPct) || config.concentrationCapPct <= 0) errors.push("Concentration cap must be greater than zero.");
+  if (!Array.isArray(config.solids)) errors.push("Consumable items are missing.");
+  for (const item of Array.isArray(config.solids) ? config.solids : []) {
+    if (!Number.isFinite(item.carbs) || item.carbs < 0 || !Number.isFinite(item.sodium) || item.sodium < 0 || !Number.isFinite(item.portion) || item.portion <= 0 || item.portion > 1 || !Number.isFinite(item.stock) || item.stock < 0 || !Number.isFinite(item.waterNeededMl) || item.waterNeededMl < 0 || !Number.isFinite(item.minGapMin) || item.minGapMin < 0) {
+      errors.push(`${item.label}: nutrients, stock, portion, water, or spacing are invalid.`);
+    }
+  }
+  return errors;
+}
+
+export function getBottleEvents(config) {
+  const events = [];
+  const slotCount = Math.ceil(config.durationMin / config.slotMin);
+  const sipsPerBottle = config.sipsPerBottle;
+  for (let slot = 0; slot < slotCount; slot += 1) {
+    const bottleIndex = Math.floor(slot / sipsPerBottle);
+    if (bottleIndex >= config.bottles.length) break;
+    const bottle = config.bottles[bottleIndex];
+    events.push({
+      tMin: slot * config.slotMin,
+      itemId: "bottle",
+      label: `Bottle ${bottleIndex + 1}`,
+      kind: "sip",
+      qty: 1,
+      carbs: config.carbsPerBottle / sipsPerBottle,
+      sodium: config.sodiumPerBottle / sipsPerBottle,
+      fluid: bottle.volumeMl / sipsPerBottle,
+      bottleNumber: bottleIndex + 1,
+    });
+  }
+  return events;
+}
+
+export function getSolidUnit(item) {
+  return {
+    carbs: item.carbs * item.portion,
+    sodium: item.sodium * item.portion,
+    fluid: 0,
+    waterNeededMl: item.waterNeededMl * item.portion,
+  };
+}
+
+export function waterNeededForCarbs(carbsG) {
+  return (carbsG * 250) / 30;
+}
+
+export function getCapacity(config) {
+  const bottleEvents = getBottleEvents(config);
+  const bottleFluid = bottleEvents.reduce((sum, event) => sum + event.fluid, 0);
+  return {
+    bottleFluid,
+    vestFluid: config.vestVolumeMl,
+    totalFluid: bottleFluid + config.vestVolumeMl,
+    bottleCarbs: bottleEvents.reduce((sum, event) => sum + event.carbs, 0),
+    bottleSodium: bottleEvents.reduce((sum, event) => sum + event.sodium, 0),
+  };
+}
+
+export function diagnoseTargets(config) {
+  const targets = {
+    carbs: targetCumulative(config.targets, config.durationMin, "carbs"),
+    sodium: targetCumulative(config.targets, config.durationMin, "sodium"),
+    fluid: targetCumulative(config.targets, config.durationMin, "fluid"),
+  };
+  const capacity = getCapacity(config);
+  const issues = [];
+  const fluidTolerance = Math.max(config.vestSipMl, targets.fluid * 0.01);
+  if (targets.fluid - capacity.totalFluid > fluidTolerance) {
+    issues.push({
+      code: "fluid-capacity",
+      message: `Fluid target is unreachable: need ${Math.round(targets.fluid).toLocaleString()} ml, carry at most ${Math.round(capacity.totalFluid).toLocaleString()} ml (shortfall ≈ ${Math.round(targets.fluid - capacity.totalFluid).toLocaleString()} ml).`,
+    });
+  }
+
+  const maxCarbs = capacity.bottleCarbs + config.solids.reduce((sum, item) => sum + item.carbs * item.stock, 0);
+  if (targets.carbs - maxCarbs > Math.max(5, targets.carbs * 0.01)) {
+    issues.push({
+      code: "carb-capacity",
+      message: `Carbohydrate target is unreachable: need ${Math.round(targets.carbs)} g, with ${Math.round(maxCarbs)} g available.`,
+    });
+  }
+
+  const maxSodium = capacity.bottleSodium + config.solids.reduce((sum, item) => sum + item.sodium * item.stock, 0);
+  if (targets.sodium - maxSodium > Math.max(50, targets.sodium * 0.01)) {
+    issues.push({
+      code: "sodium-capacity",
+      message: `Sodium target is unreachable: need ${Math.round(targets.sodium).toLocaleString()} mg, with ${Math.round(maxSodium).toLocaleString()} mg available.`,
+    });
+  }
+
+  const requiredFluid = (targets.carbs * 100) / config.concentrationCapPct;
+  if (requiredFluid - capacity.totalFluid > Math.max(config.vestSipMl, capacity.totalFluid * 0.01)) {
+    issues.push({
+      code: "concentration-capacity",
+      message: `The ${config.concentrationCapPct}% concentration cap is binding: ${Math.round(targets.carbs)} g carbs require about ${Math.round(requiredFluid).toLocaleString()} ml, but only ${Math.round(capacity.totalFluid).toLocaleString()} ml is available.`,
+    });
+  }
+  return { issues, targets, capacity };
+}
+
+export function buildGreedySchedule(config) {
+  const errors = validateConfig(config);
+  if (errors.length) throw new Error(errors.join(" "));
+
+  const events = getBottleEvents(config);
+  const inventory = Object.fromEntries(config.solids.map((item) => [item.id, item.stock]));
+  const slotCount = Math.ceil(config.durationMin / config.slotMin);
+  const solidSlots = [];
+  const primarySolid = config.solids.find((item) => item.greedy) || config.solids.find((item) => item.waterNeededMl > 0);
+  let error = 0;
+  let lastSolidAt = -Infinity;
+
+  for (let slot = 0; slot < slotCount; slot += 1) {
+    const tMin = slot * config.slotMin;
+    const nextMin = Math.min(config.durationMin, tMin + config.slotMin);
+    const sip = events.find((event) => event.tMin === tMin && event.itemId === "bottle");
+    const carbTarget = targetCumulative(config.targets, nextMin, "carbs") - targetCumulative(config.targets, tMin, "carbs");
+    error += carbTarget - (sip ? sip.carbs : 0);
+    if (!primarySolid || inventory[primarySolid.id] + 1e-9 < primarySolid.portion) continue;
+
+    const unit = getSolidUnit(primarySolid);
+    const solidTime = tMin + config.offsetMin;
+    if (error < unit.carbs / 2 || solidTime - lastSolidAt < Math.max(config.solidGapMin, primarySolid.minGapMin)) continue;
+    if (solidTime >= config.durationMin) continue;
+
+    events.push({
+      tMin: solidTime,
+      itemId: primarySolid.id,
+      label: primarySolid.portion === 0.5 ? `${primarySolid.label} ½` : primarySolid.label,
+      kind: "solid",
+      qty: 1,
+      carbs: unit.carbs,
+      sodium: unit.sodium,
+      fluid: 0,
+    });
+    inventory[primarySolid.id] -= primarySolid.portion;
+    error -= unit.carbs;
+    lastSolidAt = solidTime;
+    solidSlots.push({ tMin: solidTime, waterNeededMl: unit.waterNeededMl });
+  }
+
+  const vestEvents = Array(slotCount).fill(0);
+  for (const solid of solidSlots) {
+    let remaining = solid.waterNeededMl;
+    for (let slot = Math.ceil(solid.tMin / config.slotMin); slot < slotCount && remaining > 0; slot += 1) {
+      const sipTime = slot * config.slotMin;
+      if (sipTime > solid.tMin + 20) break;
+      const amount = Math.min(remaining, config.vestSipMl * 16);
+      const sipCount = Math.ceil(amount / config.vestSipMl);
+      vestEvents[slot] += sipCount;
+      remaining -= sipCount * config.vestSipMl;
+    }
+    if (remaining > 0) {
+      return {
+        status: "infeasible",
+        reason: `${solid.waterNeededMl} ml of vest water cannot fit within 20 minutes after a solid.`,
+        events,
+      };
+    }
+  }
+
+  const maximumVestSips = Math.floor(config.vestVolumeMl / config.vestSipMl);
+  let plannedVestSips = vestEvents.reduce((sum, count) => sum + count, 0);
+  if (plannedVestSips > maximumVestSips) {
+    return { status: "infeasible", reason: "Vest water inventory is insufficient for the planned solids.", events };
+  }
+  let bottleFluid = 0;
+  let vestConsumed = 0;
+  for (let slot = 0; slot < slotCount; slot += 1) {
+    const tMin = slot * config.slotMin;
+    const bottleEvent = events.find((event) => event.tMin === tMin && event.itemId === "bottle");
+    bottleFluid += bottleEvent ? bottleEvent.fluid : 0;
+    vestConsumed += vestEvents[slot];
+    const targetFluid = targetCumulative(config.targets, Math.min(config.durationMin, tMin + config.slotMin), "fluid");
+    const desiredVest = Math.max(0, Math.round((targetFluid - bottleFluid) / config.vestSipMl));
+    const available = maximumVestSips - plannedVestSips;
+    const extra = Math.min(available, Math.max(0, desiredVest - vestConsumed));
+    if (extra > 0) {
+      vestEvents[slot] += extra;
+      plannedVestSips += extra;
+      vestConsumed += extra;
+    }
+  }
+
+  vestEvents.forEach((qty, slot) => {
+    if (qty > 0) events.push({
+      tMin: slot * config.slotMin,
+      itemId: "vest",
+      label: "Vest water",
+      kind: "water",
+      qty,
+      carbs: 0,
+      sodium: 0,
+      fluid: config.vestSipMl,
+    });
+  });
+
+  return { status: "feasible", events: events.sort((a, b) => a.tMin - b.tMin || eventOrder(a) - eventOrder(b)) };
+}
+
+export function eventOrder(event) {
+  if (event.kind === "sip") return 0;
+  if (event.kind === "water") return 1;
+  return 2;
+}
+
+export function summarizeSchedule(config, events) {
+  const totals = events.reduce((sum, event) => ({
+    carbs: sum.carbs + event.carbs * event.qty,
+    sodium: sum.sodium + event.sodium * event.qty,
+    fluid: sum.fluid + event.fluid * event.qty,
+  }), { carbs: 0, sodium: 0, fluid: 0 });
+  const durationHours = config.durationMin / 60;
+  const sortedEvents = [...events].sort((a, b) => a.tMin - b.tMin);
+  let maxConcentrationPct = 0;
+  const concentrationTimes = new Set(sortedEvents.map((event) => event.tMin));
+  for (const event of sortedEvents) {
+    const expiresAt = event.tMin + config.rollingWindowMin;
+    if (expiresAt <= config.durationMin) concentrationTimes.add(expiresAt);
+  }
+  for (const edge of concentrationTimes) {
+    const windowEvents = sortedEvents.filter((event) => isInRollingWindow(event.tMin, edge, config.rollingWindowMin));
+    const carbs = windowEvents.reduce((sum, event) => sum + event.carbs * event.qty, 0);
+    const fluid = windowEvents.reduce((sum, event) => sum + event.fluid * event.qty, 0);
+    maxConcentrationPct = Math.max(maxConcentrationPct, fluid > 0 ? (carbs * 100) / fluid : carbs > 0 ? 100 : 0);
+  }
+  return {
+    ...totals,
+    carbsGph: totals.carbs / durationHours,
+    sodiumMgph: totals.sodium / durationHours,
+    fluidMlph: totals.fluid / durationHours,
+    sodiumConcentrationMgL: totals.fluid > 0 ? (totals.sodium * 1000) / totals.fluid : 0,
+    maxConcentrationPct,
+  };
+}
+
+export function formatTime(minutes) {
+  const safeMinutes = Math.max(0, Math.floor(minutes));
+  const hours = Math.floor(safeMinutes / 60);
+  const mins = safeMinutes % 60;
+  return `${hours}:${String(mins).padStart(2, "0")}`;
+}

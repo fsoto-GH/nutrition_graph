@@ -1,0 +1,197 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import loadHighs from "highs";
+import {
+  buildGreedySchedule,
+  createDefaultTargets,
+  diagnoseTargets,
+  getBottleEvents,
+  summarizeSchedule,
+  waterNeededForCarbs,
+} from "../src/scheduler.js";
+import { buildLinearModel, optimizeSchedule } from "../src/optimizer.js";
+
+function makeConfig(overrides = {}) {
+  const durationMin = overrides.durationMin ?? 360;
+  return {
+    durationMin,
+    slotMin: 10,
+    offsetMin: 5,
+    solidGapMin: 30,
+    bottles: [{ volumeMl: 710 }, { volumeMl: 621 }, { volumeMl: 621 }],
+    carbsPerBottle: 105,
+    sodiumPerBottle: 1200,
+    sipsPerBottle: 12,
+    vestVolumeMl: 2000,
+    vestSipMl: 30,
+    concentrationCapPct: 12,
+    rollingWindowMin: 60,
+    targets: createDefaultTargets(durationMin),
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 0.5, waterNeededMl: 375, minGapMin: 30, greedy: true },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, waterNeededMl: 500, minGapMin: 30 },
+      { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
+    ],
+    ...overrides,
+  };
+}
+
+test("solid water guidance scales with the entered carbohydrate amount", () => {
+  assert.equal(waterNeededForCarbs(30), 250);
+  assert.equal(waterNeededForCarbs(45), 375);
+  assert.equal(waterNeededForCarbs(60), 500);
+});
+
+test("rolling concentration is rechecked when older events leave the window", () => {
+  const config = makeConfig({
+    durationMin: 120,
+    bottles: [{ volumeMl: 1000 }],
+    carbsPerBottle: 0,
+    sodiumPerBottle: 0,
+    sipsPerBottle: 1,
+  });
+  const model = buildLinearModel(config);
+  const expirationCheck = model.rows.find((row) => row.time === 60);
+  const schedule = summarizeSchedule(config, [
+    { tMin: 0, itemId: "vest", kind: "water", qty: 1000, carbs: 0, sodium: 0, fluid: 1 },
+    { tMin: 10, itemId: "gel", kind: "solid", qty: 1, carbs: 100, sodium: 0, fluid: 0 },
+  ]);
+
+  assert.ok(model.evaluationTimes.includes(60));
+  assert.ok(Math.abs(expirationCheck.rhs) < 1e-9);
+  assert.equal(schedule.maxConcentrationPct, 100);
+});
+
+test("zero-gap plans still limit each slot to one solid cue", () => {
+  const config = makeConfig({
+    solidGapMin: 0,
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 0.5, waterNeededMl: 375, minGapMin: 0 },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, waterNeededMl: 500, minGapMin: 0 },
+    ],
+  });
+  const model = buildLinearModel(config);
+  const slotConstraint = model.rows.find((row) => row.name === "solid_slot_0");
+
+  assert.equal(slotConstraint.relation, "<=");
+  assert.equal(slotConstraint.rhs, 1);
+  assert.deepEqual(slotConstraint.terms.map(([name]) => name), ["gel_0", "chew_0"]);
+});
+
+test("positive-gap plans cannot stack portions when a slot is the only solid variable", async () => {
+  const config = makeConfig({
+    durationMin: 15,
+    solidGapMin: 30,
+    bottles: [{ volumeMl: 710 }],
+    carbsPerBottle: 0,
+    sodiumPerBottle: 0,
+    sipsPerBottle: 1,
+    targets: createDefaultTargets(15, { carbsGph: 360, sodiumMgph: 0, fluidMlph: 4000 }),
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 },
+    ],
+  });
+  const model = buildLinearModel(config);
+  const slotConstraint = model.rows.find((row) => row.name === "solid_slot_0");
+  const highs = await loadHighs();
+  const result = optimizeSchedule(config, highs);
+
+  assert.deepEqual(slotConstraint.terms, [["gel_0", 1]]);
+  assert.equal(result.status, "feasible", result.reason);
+  assert.equal(result.events.filter((event) => event.itemId === "gel").reduce((sum, event) => sum + event.qty, 0), 1);
+});
+
+test("T1 greedy preview and MILP match the reference schedule", async () => {
+  const config = makeConfig();
+  const greedy = buildGreedySchedule(config);
+  const solidTimes = greedy.events.filter((event) => event.kind === "solid").map((event) => event.tMin);
+  const summary = summarizeSchedule(config, greedy.events);
+
+  assert.deepEqual(solidTimes, [35, 115, 195, 265, 345]);
+  assert.equal(summary.carbs, 427.5);
+  assert.equal(summary.carbsGph, 71.25);
+  assert.equal(getBottleEvents(config).reduce((sum, event) => sum + event.sodium, 0), 3600);
+
+  const highs = await loadHighs();
+  const optimized = optimizeSchedule(config, highs);
+  assert.equal(optimized.status, "feasible", optimized.reason);
+  assert.ok(optimized.solveMs < 1000, `T1 took ${optimized.solveMs.toFixed(0)} ms`);
+  assert.ok(summarizeSchedule(config, optimized.events).maxConcentrationPct <= config.concentrationCapPct + 0.2);
+  const maxDeviation = Array.from({ length: 37 }, (_, slot) => slot * 10).reduce((maximum, time) => {
+    const actual = optimized.events
+      .filter((event) => event.tMin <= time)
+      .reduce((sum, event) => sum + event.carbs * event.qty, 0);
+    return Math.max(maximum, Math.abs(actual - (70 * time / 60)));
+  }, 0);
+  assert.ok(maxDeviation <= 20, `Maximum carb deviation was ${maxDeviation.toFixed(1)} g; solids: ${JSON.stringify(optimized.events.filter((event) => event.kind === "solid"))}`);
+});
+
+test("T2 whole gels stay indivisible and optimizer chooses two or three", async () => {
+  const config = makeConfig({
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30, greedy: true },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 0, portion: 1, waterNeededMl: 500, minGapMin: 30 },
+      { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
+    ],
+  });
+  const highs = await loadHighs();
+  const result = optimizeSchedule(config, highs);
+  const gelCount = result.events.filter((event) => event.itemId === "gel").reduce((sum, event) => sum + event.qty, 0);
+
+  assert.equal(result.status, "feasible");
+  assert.ok(gelCount === 2 || gelCount === 3, `Expected two or three whole gels, got ${gelCount}`);
+  assert.ok(result.solveMs < 1000, `T2 took ${result.solveMs.toFixed(0)} ms`);
+});
+
+test("T3 chew placement receives enough vest water within its coupling window", async () => {
+  const targets = createDefaultTargets(360, { carbsGph: 56, sodiumMgph: 600, fluidMlph: 658.7 });
+  targets[0].carbsGph = 95;
+  const config = makeConfig({
+    targets,
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 0, portion: 0.5, waterNeededMl: 375, minGapMin: 30 },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 1, waterNeededMl: 500, minGapMin: 30, greedy: true },
+      { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
+    ],
+  });
+  const highs = await loadHighs();
+  const result = optimizeSchedule(config, highs);
+  assert.equal(result.status, "feasible", result.reason);
+  const chew = result.events.find((event) => event.itemId === "chew");
+
+  assert.ok(chew);
+  const coupledWater = result.events
+    .filter((event) => event.itemId === "vest" && event.tMin >= chew.tMin && event.tMin <= chew.tMin + 20)
+    .reduce((sum, event) => sum + event.fluid * event.qty, 0);
+  assert.ok(coupledWater >= 499.9, `Scheduled ${coupledWater.toFixed(1)} ml around the chew.`);
+  assert.ok(chew.tMin <= 90, JSON.stringify({ chew, solids: result.events.filter((event) => event.kind === "solid"), solveMs: result.solveMs, objective: result.objective }));
+  assert.ok(result.solveMs < 1000, `T3 took ${result.solveMs.toFixed(0)} ms`);
+});
+
+test("T4 reports the fluid target shortfall before solving", () => {
+  const durationMin = 420;
+  const config = makeConfig({
+    durationMin,
+    targets: createDefaultTargets(durationMin, { carbsGph: 70, sodiumMgph: 600, fluidMlph: 800 }),
+  });
+  const diagnosis = diagnoseTargets(config);
+
+  assert.ok(diagnosis.issues.some((issue) => issue.code === "fluid-capacity" && issue.message.includes("1,648 ml")));
+});
+
+test("unreachable sodium targets are reported with available inventory", () => {
+  const config = makeConfig({
+    targets: createDefaultTargets(360, { carbsGph: 70, sodiumMgph: 1000, fluidMlph: 658.7 }),
+  });
+  const diagnosis = diagnoseTargets(config);
+
+  assert.ok(diagnosis.issues.some((issue) => issue.code === "sodium-capacity" && issue.message.includes("6,000 mg")));
+});
+
+test("T5 reports when the concentration cap exceeds available fluid", async () => {
+  const config = makeConfig({ vestVolumeMl: 0 });
+  const result = optimizeSchedule(config, null);
+
+  assert.equal(result.status, "infeasible");
+  assert.ok(result.issues.some((issue) => issue.code === "concentration-capacity"));
+});
