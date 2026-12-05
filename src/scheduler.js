@@ -173,6 +173,25 @@ export function diagnoseTargets(config) {
   return { issues, targets, capacity };
 }
 
+/** Minutes after a solid within which its water must be drunk. */
+export const WATER_WINDOW_MIN = 20;
+/** Most vest sips the greedy planner assigns to one solid in one sip slot. */
+const MAX_VEST_SIPS_PER_SLOT = 16;
+
+/** Sip-slot indices that can carry a solid's water: from the solid to the end of its window or the split. */
+function waterSlotRange(config, solidMin) {
+  const slotCount = Math.ceil(config.durationMin / config.slotMin);
+  const first = Math.ceil(solidMin / config.slotMin);
+  const last = Math.min(slotCount - 1, Math.floor((solidMin + WATER_WINDOW_MIN) / config.slotMin));
+  return { first, last };
+}
+
+/** Vest water (ml) the greedy planner can schedule for a solid taken at `solidMin`. */
+export function waterWindowCapacityMl(config, solidMin) {
+  const { first, last } = waterSlotRange(config, solidMin);
+  return Math.max(0, last - first + 1) * config.vestSipMl * MAX_VEST_SIPS_PER_SLOT;
+}
+
 export function buildGreedySchedule(config) {
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join(" "));
@@ -197,6 +216,9 @@ export function buildGreedySchedule(config) {
     const solidTime = tMin + config.offsetMin;
     if (error < unit.carbs / 2 || solidTime - lastSolidAt < Math.max(config.solidGapMin, primarySolid.minGapMin)) continue;
     if (solidTime >= config.durationMin) continue;
+    // Near the end of the split there may be too few sip slots left to drink
+    // this solid's water; skip it rather than produce an infeasible plan.
+    if (waterWindowCapacityMl(config, solidTime) + 1e-9 < unit.waterNeededMl) continue;
 
     events.push({
       tMin: solidTime,
@@ -217,10 +239,9 @@ export function buildGreedySchedule(config) {
   const vestEvents = Array(slotCount).fill(0);
   for (const solid of solidSlots) {
     let remaining = solid.waterNeededMl;
-    for (let slot = Math.ceil(solid.tMin / config.slotMin); slot < slotCount && remaining > 0; slot += 1) {
-      const sipTime = slot * config.slotMin;
-      if (sipTime > solid.tMin + 20) break;
-      const amount = Math.min(remaining, config.vestSipMl * 16);
+    const { first, last } = waterSlotRange(config, solid.tMin);
+    for (let slot = first; slot <= last && remaining > 0; slot += 1) {
+      const amount = Math.min(remaining, config.vestSipMl * MAX_VEST_SIPS_PER_SLOT);
       const sipCount = Math.ceil(amount / config.vestSipMl);
       vestEvents[slot] += sipCount;
       remaining -= sipCount * config.vestSipMl;
@@ -228,7 +249,7 @@ export function buildGreedySchedule(config) {
     if (remaining > 0) {
       return {
         status: "infeasible",
-        reason: `${solid.waterNeededMl} ml of vest water cannot fit within 20 minutes after a solid.`,
+        reason: `${solid.waterNeededMl} ml of vest water cannot fit within ${WATER_WINDOW_MIN} minutes after a solid.`,
         events,
       };
     }

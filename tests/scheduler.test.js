@@ -10,7 +10,9 @@ import {
   rebaseTargets,
   summarizeSchedule,
   validateConfig,
+  WATER_WINDOW_MIN,
   waterNeededForCarbs,
+  waterWindowCapacityMl,
 } from "../src/scheduler.js";
 import { buildLinearModel, optimizeSchedule } from "../src/optimizer.js";
 import { createPlanDocument, isPlanStale, validatePlanDocument } from "../src/document.js";
@@ -271,4 +273,26 @@ test("saved plans report stale when the split duration changes", async () => {
   assert.equal(isPlanStale(document, 360), false);
   assert.equal(isPlanStale(document, 380), true);
   assert.throws(() => isPlanStale({ schemaVersion: 99 }, 360), /Unsupported/);
+});
+
+test("greedy skips solids whose water window would run past the end of the split", () => {
+  const config = makeConfig({ durationMin: 380 });
+  const result = buildGreedySchedule(config);
+  assert.equal(result.status, "feasible", result.reason);
+  for (const solid of result.events.filter((event) => event.kind === "solid")) {
+    const water = result.events
+      .filter((event) => event.kind === "water" && event.tMin >= solid.tMin && event.tMin <= solid.tMin + WATER_WINDOW_MIN)
+      .reduce((sum, event) => sum + event.fluid * event.qty, 0);
+    assert.ok(water >= 187.5, `solid at ${solid.tMin} min has only ${water} ml of water`);
+  }
+  // Window capacity: a solid at 375 min has one sip slot left (370 is before it).
+  assert.equal(waterWindowCapacityMl(config, 375), 0);
+  assert.equal(waterWindowCapacityMl(config, 365), 1 * 30 * 16);
+});
+
+test("greedy never strands a solid without water, whatever the split duration", () => {
+  for (let durationMin = 30; durationMin <= 720; durationMin += 5) {
+    const result = buildGreedySchedule(makeConfig({ durationMin }));
+    assert.doesNotMatch(result.reason ?? "", /cannot fit within/, `duration ${durationMin} min`);
+  }
 });

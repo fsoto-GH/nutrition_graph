@@ -5,6 +5,7 @@ import {
   isInRollingWindow,
   targetCumulative,
   validateConfig,
+  WATER_WINDOW_MIN,
 } from "./scheduler.js";
 
 const numberText = (value) => Number(value.toFixed(7)).toString();
@@ -169,7 +170,7 @@ export function buildLinearModel(config) {
     const solidTime = solidVariable.slot * config.slotMin + config.offsetMin;
     const waterSlots = vestVariables.filter((variable) => {
       const time = variable.slot * config.slotMin;
-      return time >= solidTime && time <= solidTime + 20;
+      return time >= solidTime && time <= solidTime + WATER_WINDOW_MIN;
     });
     rows.push({
       name: `water_for_${solidVariable.name}`,
