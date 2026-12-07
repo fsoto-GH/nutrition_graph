@@ -1,4 +1,5 @@
 import { targetCumulative, waterNeededForCarbs } from "./scheduler.js";
+import { formatVolume, formatVolumeNumber, fromDisplay, inputValue, volumeUnit } from "./units.js";
 
 /**
  * Section 02 inventory: what the rider carries, kept as plain state and
@@ -104,11 +105,19 @@ export function moveBottle(state, id, toIndex) {
   state.bottles.splice(Math.max(0, Math.min(toIndex, state.bottles.length)), 0, bottle);
 }
 
-/** Set one field from an input's raw value. Text fields stay strings; others become numbers (NaN when blank). */
-export function setField(state, id, field, raw) {
+/** Fields held in millilitres; inputs show them in the display units. */
+const VOLUME_FIELDS = new Set(["volumeMl", "sipMl"]);
+
+/**
+ * Set one field from an input's raw value. Text fields stay strings; others
+ * become numbers (NaN when blank). Volumes typed in `units` are stored in ml.
+ */
+export function setField(state, id, field, raw, units = "ml") {
   const item = findItem(state, id);
   if (!item || !(field in item)) return;
-  item[field] = field === "label" ? String(raw) : raw === "" ? NaN : Number(raw);
+  if (field === "label") item[field] = String(raw);
+  else if (raw === "") item[field] = NaN;
+  else item[field] = VOLUME_FIELDS.has(field) ? fromDisplay(Number(raw), units) : Number(raw);
 }
 
 /** The inventory part of a NutritionConfig. */
@@ -219,12 +228,13 @@ export function itemName(state, id) {
 }
 
 /** One-line detail. Look-alike items stay distinct because carbs and sodium always show. */
-export function itemSummary(state, id) {
+export function itemSummary(state, id, units = "ml") {
   const item = findItem(state, id);
   if (!item) return "";
   const f = formatAmount;
-  if (id === "vest") return `${f(item.volumeMl)} ml water · ${f(item.sipMl)} ml sips`;
-  if (state.bottles.includes(item)) return `${f(item.volumeMl)} ml · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${f(item.sips)} sips`;
+  const v = (ml) => formatVolume(ml, units);
+  if (id === "vest") return `${v(item.volumeMl)} water · ${v(item.sipMl)} sips`;
+  if (state.bottles.includes(item)) return `${v(item.volumeMl)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${f(item.sips)} sips`;
   if (item.type === "salt") return `×${f(item.stock)} · ${f(item.sodium)} mg`;
   return `×${f(item.stock)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${portionText(item.portion)}`;
 }
@@ -233,15 +243,24 @@ function numberField(id, field, label, value, attrs = 'min="0" step="any"') {
   return `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(value) ? value : ""}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
 }
 
-function editor(state, id) {
+function volumeField(id, field, label, ml, units) {
+  return `<label>${label} <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(ml, units)}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
+}
+
+/** "About 375 ml of vest water after each whole one." */
+export function waterNote(carbs, units = "ml") {
+  return `About ${formatVolume(waterNeededForCarbs(carbs), units)} of vest water after each whole one.`;
+}
+
+function editor(state, id, units) {
   const item = findItem(state, id);
   const eid = escapeHtml(id);
   let fields;
   if (id === "vest") {
-    fields = numberField(id, "volumeMl", 'Capacity <span class="unit">ml</span>', item.volumeMl, 'min="0" step="50"')
-      + numberField(id, "sipMl", 'Reference sip <span class="unit">ml</span>', item.sipMl, 'min="1" step="5"');
+    fields = volumeField(id, "volumeMl", "Capacity", item.volumeMl, units)
+      + volumeField(id, "sipMl", "Reference sip", item.sipMl, units);
   } else if (state.bottles.includes(item)) {
-    fields = numberField(id, "volumeMl", 'Volume <span class="unit">ml</span>', item.volumeMl, 'min="1" step="any"')
+    fields = volumeField(id, "volumeMl", "Volume", item.volumeMl, units)
       + numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs)
       + numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium)
       + numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"');
@@ -258,13 +277,13 @@ function editor(state, id) {
         + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"')
         + `<label>Portion<select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
         + numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin)
-        + `<p class="pack-note" data-water>About ${formatAmount(waterNeededForCarbs(item.carbs))} ml of vest water after each whole one.</p>`;
+        + `<p class="pack-note" data-water>${escapeHtml(waterNote(item.carbs, units))}</p>`;
     }
   }
   return `<div class="pack-editor"><div class="pack-fields">${fields}</div><button type="button" class="text-button" data-action="done" data-id="${eid}">Done</button></div>`;
 }
 
-function row(state, id, { ordered = false } = {}) {
+function row(state, id, units, { ordered = false } = {}) {
   const eid = escapeHtml(id);
   const name = escapeHtml(itemName(state, id));
   const editing = state.editing === id;
@@ -275,9 +294,9 @@ function row(state, id, { ordered = false } = {}) {
     ? `<button type="button" class="pack-icon" data-action="duplicate" data-id="${eid}" aria-label="Duplicate ${name}" title="Duplicate">⧉</button>`
     : "";
   return `<li class="pack-row${ordered ? " pack-row-ordered" : ""}${editing ? " is-editing" : ""}" data-id="${eid}">
-    <div class="pack-line">${handle}<strong class="pack-name" data-name>${name}</strong><span class="pack-detail" data-summary>${escapeHtml(itemSummary(state, id))}</span>
+    <div class="pack-line">${handle}<strong class="pack-name" data-name>${name}</strong><span class="pack-detail" data-summary>${escapeHtml(itemSummary(state, id, units))}</span>
       <span class="pack-actions">${duplicate}<button type="button" class="pack-icon" data-action="${editing ? "done" : "edit"}" data-id="${eid}" aria-label="${editing ? "Finish editing" : "Edit"} ${name}" aria-expanded="${editing}" title="Edit">✎</button><button type="button" class="pack-icon" data-action="remove" data-id="${eid}" aria-label="Remove ${name}" title="Remove">✕</button></span>
-    </div>${editing ? editor(state, id) : ""}</li>`;
+    </div>${editing ? editor(state, id, units) : ""}</li>`;
 }
 
 function picker(id, label, options) {
@@ -291,39 +310,39 @@ function presetOptions(group, state) {
     .join("");
 }
 
-function groupTotal(state, key) {
+function groupTotal(state, key, units) {
   const totals = packedTotals({ ...emptyInventory(), [key === "extras" ? "salts" : key]: state[key === "extras" ? "salts" : key], vest: key === "extras" ? state.vest : null });
-  if (key === "bottles") return `${formatAmount(totals.fluidMl)} ml`;
+  if (key === "bottles") return formatVolume(totals.fluidMl, units);
   if (key === "solids") return `${formatAmount(totals.carbs)} g`;
-  return [state.vest ? `${formatAmount(totals.fluidMl)} ml` : "", totals.sodium ? `${formatAmount(totals.sodium)} mg` : ""].filter(Boolean).join(" · ");
+  return [state.vest ? formatVolume(totals.fluidMl, units) : "", totals.sodium ? `${formatAmount(totals.sodium)} mg` : ""].filter(Boolean).join(" · ");
 }
 
-function groupHtml(state, group) {
+function groupHtml(state, group, units) {
   const ids = group.key === "bottles" ? state.bottles.map((b) => b.id)
     : group.key === "solids" ? state.solids.map((s) => s.id)
       : [...(state.vest ? ["vest"] : []), ...state.salts.map((s) => s.id)];
-  const rows = ids.map((id) => row(state, id, { ordered: group.key === "bottles" })).join("");
+  const rows = ids.map((id) => row(state, id, units, { ordered: group.key === "bottles" })).join("");
   const list = ids.length
     ? `<${group.key === "bottles" ? "ol" : "ul"} class="pack-list" data-list="${group.key}">${rows}</${group.key === "bottles" ? "ol" : "ul"}>`
     : `<p class="pack-empty">Nothing here yet.</p>`;
   const pickerLabels = { bottles: "Bottle to add", solids: "Solid fuel to add", extras: "Vest or sodium item to add" };
   return `<section class="pack-group pack-group-${group.key}" aria-label="${group.title}">
-    <header class="pack-group-head"><div><h3>${escapeHtml(group.title)}</h3><p>${escapeHtml(group.note)}</p></div><span class="pack-group-total">${groupTotal(state, group.key)}</span></header>
+    <header class="pack-group-head"><div><h3>${escapeHtml(group.title)}</h3><p>${escapeHtml(group.note)}</p></div><span class="pack-group-total">${groupTotal(state, group.key, units)}</span></header>
     ${list}
     ${picker(`add-${group.key}`, pickerLabels[group.key], presetOptions(group.key, state))}
   </section>`;
 }
 
-function meter(label, carried, needed, unit) {
+function meter(label, carried, needed, unit, amount = (value) => formatAmount(Math.round(value))) {
   const ratio = needed > 0 ? Math.min(1, carried / needed) : 1;
   const short = needed - carried > Math.max(1, needed * 0.005);
   return `<span class="pack-meter-label">${label}</span>
     <span class="pack-meter pack-meter-${label.toLowerCase()}"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
-    <span class="pack-meter-value${short ? " is-short" : ""}">${formatAmount(Math.round(carried))} / ${formatAmount(Math.round(needed))} ${unit}${short ? "" : " ✓"}</span>`;
+    <span class="pack-meter-value${short ? " is-short" : ""}">${amount(carried)} / ${amount(needed)} ${unit}${short ? "" : " ✓"}</span>`;
 }
 
 /** Carried vs needed. `needed` is null when the targets in 01 can't be read. */
-export function renderTotals(state, needed) {
+export function renderTotals(state, needed, units = "ml") {
   if (isEmpty(state)) return "";
   if (!needed) return `<p class="pack-note">Fix the split and hourly targets above to compare what you carry against them.</p>`;
   const carried = packedTotals(state);
@@ -332,11 +351,11 @@ export function renderTotals(state, needed) {
     ? `<p class="pack-advice">${formatAmount(Math.round(suggestion.shortMg))} mg short on sodium. ${suggestion.tabs} × ${formatAmount(suggestion.perTabMg)} mg salt tab${suggestion.tabs === 1 ? "" : "s"} would cover it. <button type="button" class="text-button" data-action="add-sodium">${suggestion.itemId ? "Add to stock" : "Add salt tabs"}</button></p>`
     : "";
   return `<h3>Carried vs needed for the split</h3>
-    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, "ml")}</div>${advice}`;
+    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${advice}`;
 }
 
 /** The whole of section 02's item area. */
-export function renderInventory(state, needed) {
+export function renderInventory(state, needed, units = "ml") {
   if (isEmpty(state)) {
     const options = GROUPS.map((group) => `<optgroup label="${escapeHtml(group.title)}">${presetOptions(group.key, state)}</optgroup>`).join("");
     return `<div class="pack-empty-state">
@@ -345,6 +364,6 @@ export function renderInventory(state, needed) {
       ${picker("add-any", "Item to add", options)}
     </div>`;
   }
-  return `<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed)}</div>
-    ${GROUPS.map((group) => groupHtml(state, group)).join("")}`;
+  return `<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed, units)}</div>
+    ${GROUPS.map((group) => groupHtml(state, group, units)).join("")}`;
 }

@@ -216,6 +216,8 @@ test("T4 reports the fluid target shortfall before solving", () => {
   const diagnosis = diagnoseTargets(config);
 
   assert.ok(diagnosis.issues.some((issue) => issue.code === "fluid-capacity" && issue.message.includes("1,648 ml")));
+  const inOunces = diagnoseTargets(config, { formatFluid: (ml) => `${(ml / 29.5735).toFixed(1)} fl oz` });
+  assert.ok(inOunces.issues.some((issue) => issue.code === "fluid-capacity" && issue.message.includes("55.7 fl oz")));
 });
 
 test("unreachable sodium targets are reported with available inventory", () => {

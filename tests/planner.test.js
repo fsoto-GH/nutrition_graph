@@ -211,3 +211,79 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     }
   }
 });
+
+test("one units switch converts every volume without changing the plan", async () => {
+  const window = new Window({ url: "http://localhost:5173/" });
+  const previous = {};
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  for (const key of ["window", "document", "HTMLElement", "DOMParser", "AbortController", "Event"]) {
+    previous[key] = globalThis[key];
+    globalThis[key] = window[key];
+  }
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  const server = await createServer({ configFile: false, server: { middlewareMode: true } });
+  try {
+    const { mountPlanner } = await server.ssrLoadModule("/src/planner.js");
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    const config = {
+      durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30,
+      bottles: [{ id: "bottle-1", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }],
+      vestVolumeMl: 2000, vestSipMl: 30,
+      concentrationCapPct: 12, rollingWindowMin: 60,
+      targets: [{ startMin: 0, endMin: 60, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }],
+      solids: [{ id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 }],
+    };
+    const saved = createPlanDocument(config, {
+      status: "feasible",
+      events: [{ kind: "water", tMin: 0, itemId: "vest", label: "Vest water", qty: 1, carbs: 0, sodium: 0, fluid: 30 }],
+      solveMs: 1,
+    });
+    const seen = [];
+    const planner = mountPlanner(host, { embedded: true, document: saved, onUnitsChange: (units) => seen.push(units) });
+    const root = host.shadowRoot;
+    const fluid = () => root.querySelector('[data-rate="fluidMlph"]');
+    const summary = () => root.querySelector('#inventory [data-list="bottles"] [data-summary]').textContent;
+    let copied = "";
+    Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { copied = text; } } });
+
+    assert.equal(fluid().value, "658.7");
+    root.querySelector('[data-units="floz"]').click();
+    assert.deepEqual(seen, ["floz"]);
+    assert.equal(root.querySelector('[data-units="floz"]').getAttribute("aria-pressed"), "true");
+    assert.equal(root.getElementById("fluid-rate-unit").textContent, "fl oz/h");
+    assert.equal(fluid().value, "22.3");
+    assert.match(summary(), /^21 fl oz/);
+    assert.match(root.getElementById("summary").textContent, /fl oz/);
+    assert.match(root.getElementById("cue-strip").textContent, /Vest water 1 fl oz/);
+    root.getElementById("copy-alerts").click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.match(copied, /Vest water: 1 fl oz/);
+    assert.deepEqual(planner.getDocument(), saved, "switching units is display only");
+
+    root.querySelector('[data-units="ml"]').click();
+    assert.equal(fluid().value, "658.7", "no drift from rounding in fl oz");
+    assert.match(summary(), /^621 ml/);
+
+    root.querySelector('[data-units="floz"]').click();
+    fluid().value = "20";
+    fluid().dispatchEvent(new window.Event("input", { bubbles: true }));
+    root.querySelector('[data-units="ml"]').click();
+    assert.equal(fluid().value, String(20 * 29.5735295625), "an edited value is read in the units it was typed in");
+    planner.destroy();
+
+    assert.throws(() => mountPlanner(host, { units: "cups" }), /Units must be/);
+    const ounces = mountPlanner(host, { units: "floz" });
+    assert.equal(root.getElementById("allowed-deficit-unit").textContent, "fl oz / split");
+    ounces.destroy();
+  } finally {
+    await server.close();
+    window.happyDOM.abort();
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});

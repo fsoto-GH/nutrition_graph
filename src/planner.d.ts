@@ -84,6 +84,14 @@ export interface PlannerOptions {
     inventory?: Partial<Pick<NutritionConfig, "bottles" | "solids" | "vestVolumeMl" | "vestSipMl">>;
   };
   document?: NutritionPlanDocument;
+  /**
+   * Display units for volumes: "ml" (default) or "floz" (US fluid ounces).
+   * Display only: documents always hold millilitres. Standalone planners
+   * remember the last choice in localStorage; embedded ones leave storage to
+   * the host via `onUnitsChange`.
+   */
+  units?: "ml" | "floz";
+  onUnitsChange?: (units: "ml" | "floz") => void;
   onChange?: () => void;
   onResult?: (result: { status: "feasible" | "infeasible" | "error"; reason?: string }) => void;
 }

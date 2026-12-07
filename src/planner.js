@@ -12,7 +12,6 @@ import {
   summarizeSchedule,
   targetCumulative,
   validateConfig,
-  waterNeededForCarbs,
 } from "./scheduler.js";
 import {
   addPreset,
@@ -20,7 +19,6 @@ import {
   duplicateItem,
   emptyInventory,
   findItem,
-  formatAmount,
   inventoryConfig,
   inventoryFromConfig,
   isEmpty,
@@ -32,8 +30,20 @@ import {
   renderInventory,
   renderTotals,
   setField,
+  waterNote,
 } from "./inventory.js";
 import { optimizeSchedule } from "./optimizer.js";
+import {
+  formatVolume,
+  fromDisplay,
+  inputValue,
+  largeToMl,
+  largeVolumeUnit,
+  mlToLarge,
+  normalizeUnits,
+  toDisplay,
+  volumeUnit,
+} from "./units.js";
 import { createPlanDocument, validatePlanDocument } from "./document.js";
 import template from "./planner.html?raw";
 import styles from "./styles.css?inline";
@@ -85,6 +95,19 @@ let currentDocument = null;
 let revision = 0;
 let destroyed = false;
 let inventory = emptyInventory();
+const UNITS_STORAGE_KEY = "fuel-planner-units";
+/** Display units for every volume. Values stay in ml; see units.js. */
+let units = normalizeUnits(options.units ?? (options.embedded ? null : storedUnits()));
+/** Redraws the results section in the current units, or null when nothing is shown. */
+let showResults = null;
+
+function storedUnits() {
+  try {
+    return window.localStorage.getItem(UNITS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 function numberValue(id, label) {
   const value = Number(byId(id).value);
@@ -103,8 +126,18 @@ function readTargetRows() {
     endMin: Number(row.dataset.end),
     carbsGph: Number(row.querySelector('[data-rate="carbsGph"]').value),
     sodiumMgph: Number(row.querySelector('[data-rate="sodiumMgph"]').value),
-    fluidMlph: Number(row.querySelector('[data-rate="fluidMlph"]').value),
+    fluidMlph: fluidInputMl(row.querySelector('[data-rate="fluidMlph"]')),
   }));
+}
+
+/** A fluid input's exact ml. The shown value may be rounded fl oz, so it is only read once edited. */
+function fluidInputMl(input) {
+  return input.dataset.ml === "" || input.dataset.ml == null ? NaN : Number(input.dataset.ml);
+}
+
+function setFluidInput(input, ml) {
+  input.value = inputValue(ml, units);
+  input.dataset.ml = Number.isFinite(ml) ? String(ml) : "";
 }
 
 function renderTargetRows(durationMin, targets = null) {
@@ -115,7 +148,7 @@ function renderTargetRows(durationMin, targets = null) {
       <td>${label}</td>
       <td><input data-rate="carbsGph" type="number" min="0" step="any" value="${escapeAttribute(segment.carbsGph)}" aria-label="Carbohydrate target for hour ${index + 1}"></td>
       <td><input data-rate="sodiumMgph" type="number" min="0" step="any" value="${escapeAttribute(segment.sodiumMgph)}" aria-label="Sodium target for hour ${index + 1}"></td>
-      <td><input data-rate="fluidMlph" type="number" min="0" step="any" value="${escapeAttribute(segment.fluidMlph)}" aria-label="Fluid target for hour ${index + 1}"></td>
+      <td><input data-rate="fluidMlph" type="number" min="0" step="any" value="${escapeAttribute(inputValue(segment.fluidMlph, units))}" data-ml="${escapeAttribute(segment.fluidMlph)}" aria-label="Fluid target for hour ${index + 1}"></td>
     </tr>`;
   }).join("");
 }
@@ -167,6 +200,7 @@ function renderInfeasible(result, config, title) {
   byId("event-count").textContent = "";
   currentConfig = config;
   currentEvents = [];
+  showResults = () => renderInfeasible(result, config, title);
 }
 
 function escapeHtml(value) {
@@ -180,7 +214,7 @@ function renderSummary(summary, solveMs, mode) {
     ["TOTAL CARBS", summary.carbs, "g", `${summary.carbsGph.toFixed(1)} g / hour`],
     ["SODIUM", summary.sodium, "mg", `${Math.round(summary.sodiumMgph)} mg / hour`],
     ["SODIUM CONCENTRATION", summary.sodiumConcentrationMgL, "mg/L", "total sodium ÷ fluid"],
-    ["FLUID", summary.fluid, "ml", `${Math.round(summary.fluidMlph)} ml / hour`],
+    ["FLUID", toDisplay(summary.fluid, units), volumeUnit(units), `${formatVolume(summary.fluidMlph, units)} / hour`],
     ["MAX CONCENTRATION", summary.maxConcentrationPct, "%", "rolling carbs ÷ fluid"],
     [mode === "optimizer" ? "SOLVE TIME" : "SCHEDULE", mode === "optimizer" ? solveMs : "Preview", mode === "optimizer" ? "ms" : "", mode === "optimizer" ? "HiGHS · WASM" : "greedy error diffusion"],
   ];
@@ -202,7 +236,7 @@ function chartPath(points, x, y) {
   return points.map(([time, value], index) => `${index ? "L" : "M"}${x(time).toFixed(2)},${y(value).toFixed(2)}`).join(" ");
 }
 
-function renderChart(targetId, config, events, nutrient, label, unit, color) {
+function renderChart(targetId, config, events, nutrient, label, color, shown = (value) => value) {
   const width = 400;
   const height = 155;
   const left = 43;
@@ -215,14 +249,14 @@ function renderChart(targetId, config, events, nutrient, label, unit, color) {
   let actual = 0;
   for (const event of [...events].sort((a, b) => a.tMin - b.tMin)) {
     actual += event[nutrient] * event.qty;
-    eventValues.push({ tMin: event.tMin, value: actual, event });
+    eventValues.push({ tMin: event.tMin, value: shown(actual), event });
   }
   const targetSamples = [];
   for (let time = 0; time <= config.durationMin; time += config.slotMin) {
-    targetSamples.push({ tMin: Math.min(time, config.durationMin), value: targetCumulative(config.targets, Math.min(time, config.durationMin), nutrient) });
+    targetSamples.push({ tMin: Math.min(time, config.durationMin), value: shown(targetCumulative(config.targets, Math.min(time, config.durationMin), nutrient)) });
   }
   if (targetSamples[targetSamples.length - 1].tMin < config.durationMin) {
-    targetSamples.push({ tMin: config.durationMin, value: targetCumulative(config.targets, config.durationMin, nutrient) });
+    targetSamples.push({ tMin: config.durationMin, value: shown(targetCumulative(config.targets, config.durationMin, nutrient)) });
   }
   const maximum = Math.max(1, ...eventValues.map((point) => point.value), ...targetSamples.map((point) => point.value)) * 1.12;
   const x = (time) => left + (time / config.durationMin) * plotWidth;
@@ -283,7 +317,7 @@ function renderFuelTimeline(config, events) {
 
 function eventCue(event) {
   if (event.kind === "sip") return `Bottle ${event.bottleNumber} sip`;
-  if (event.kind === "water") return `Vest water ${Math.round(event.fluid * event.qty)} ml`;
+  if (event.kind === "water") return `Vest water ${formatVolume(event.fluid * event.qty, units)}`;
   if (event.kind === "salt") return `${escapeHtml(event.label)}${event.qty > 1 ? ` ×${event.qty}` : ""}`;
   return `<span class="cue-solid">${escapeHtml(event.label)}${event.qty > 1 ? ` ×${event.qty}` : ""}</span>`;
 }
@@ -302,7 +336,7 @@ function renderCueStrip(events) {
 
 function renderFeasible(result, config, mode) {
   const summary = summarizeSchedule(config, result.events);
-  const diagnosis = diagnoseTargets(config);
+  const diagnosis = diagnoseTargets(config, { formatFluid });
   const warnings = diagnosis.issues.map((issue) => issue.message);
   if (summary.maxConcentrationPct > config.concentrationCapPct + 0.2) {
     warnings.push(`Rolling concentration reaches ${summary.maxConcentrationPct.toFixed(1)}%, above the ${config.concentrationCapPct}% cap.`);
@@ -316,13 +350,18 @@ function renderFeasible(result, config, mode) {
   byId("diagnostics").hidden = warnings.length === 0;
   byId("diagnostics").innerHTML = warnings.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
   renderSummary(summary, result.solveMs, mode);
-  renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "g", "var(--fhs-carbs)");
-  renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "mg", "var(--fhs-sodium)");
-  renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "ml", "var(--fhs-fluid)");
+  renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "var(--fhs-carbs)");
+  renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "var(--fhs-sodium)");
+  renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "var(--fhs-fluid)", (ml) => toDisplay(ml, units));
   renderFuelTimeline(config, result.events);
   renderCueStrip(result.events);
   currentConfig = config;
   currentEvents = result.events;
+  showResults = () => renderFeasible(result, config, mode);
+}
+
+function formatFluid(ml) {
+  return formatVolume(ml, units);
 }
 
 function setBusy(isBusy) {
@@ -348,13 +387,13 @@ function neededNow() {
 
 /** Redraw section 02 and put focus back on the element that matches `focusSelector`. */
 function renderInventoryArea(focusSelector = null) {
-  byId("inventory").innerHTML = renderInventory(inventory, neededNow());
+  byId("inventory").innerHTML = renderInventory(inventory, neededNow(), units);
   if (focusSelector) byId("inventory").querySelector(focusSelector)?.focus();
 }
 
 function updateTotals() {
   const totals = byId("inventory").querySelector("[data-totals]");
-  if (totals) totals.innerHTML = renderTotals(inventory, neededNow());
+  if (totals) totals.innerHTML = renderTotals(inventory, neededNow(), units);
 }
 
 /** After a structural change (add, remove, reorder): redraw, then invalidate any saved result. */
@@ -398,14 +437,14 @@ byId("inventory").addEventListener("input", (event) => {
   const field = event.target.closest("[data-field]");
   if (!field) return;
   const { id } = field.dataset;
-  setField(inventory, id, field.dataset.field, field.value);
+  setField(inventory, id, field.dataset.field, field.value, units);
   const row = byId("inventory").querySelector(`.pack-row[data-id="${cssId(id)}"]`);
   if (row) {
-    row.querySelector("[data-summary]").textContent = itemSummary(inventory, id);
+    row.querySelector("[data-summary]").textContent = itemSummary(inventory, id, units);
     row.querySelector("[data-name]").textContent = itemName(inventory, id);
     const water = row.querySelector("[data-water]");
     const item = findItem(inventory, id);
-    if (water && item) water.textContent = `About ${formatAmount(waterNeededForCarbs(item.carbs))} ml of vest water after each whole one.`;
+    if (water && item) water.textContent = waterNote(item.carbs, units);
   }
   updateTotals();
 }, listenerOptions);
@@ -456,6 +495,58 @@ byId("inventory").addEventListener("pointerdown", (event) => {
   doc.addEventListener("pointercancel", finish, listenerOptions);
 }, listenerOptions);
 
+/* ---------- units ---------- */
+
+function syncUnitLabels() {
+  for (const button of root.querySelectorAll("[data-units]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.units === units));
+  }
+  byId("fluid-rate-unit").textContent = `${volumeUnit(units)}/h`;
+  byId("sweat-rate-unit").textContent = `${largeVolumeUnit(units)} / hour, optional`;
+  byId("allowed-deficit-unit").textContent = `${largeVolumeUnit(units)} / split`;
+  byId("fluid-chart-unit").textContent = units === "floz" ? "fluid ounces" : "milliliters";
+}
+
+/** Switch display units. Display only: the plan, and any saved result, are unchanged. */
+function setUnits(next) {
+  next = normalizeUnits(next);
+  if (next === units) return;
+  const previous = units;
+  for (const id of ["sweat-rate", "allowed-deficit"]) {
+    const input = byId(id);
+    if (input.value.trim() === "" || !Number.isFinite(Number(input.value))) continue;
+    input.value = String(Math.round(mlToLarge(largeToMl(Number(input.value), previous), next) * 100) / 100);
+  }
+  const targets = readTargetRows();
+  units = next;
+  syncUnitLabels();
+  for (const [index, row] of [...byId("target-rows").querySelectorAll("tr")].entries()) {
+    setFluidInput(row.querySelector('[data-rate="fluidMlph"]'), targets[index].fluidMlph);
+  }
+  renderInventoryArea();
+  showResults?.();
+  if (!options.embedded) {
+    try {
+      window.localStorage.setItem(UNITS_STORAGE_KEY, units);
+    } catch {
+      // Storage may be unavailable (private mode, sandboxed frames); the choice still applies now.
+    }
+  }
+  options.onUnitsChange?.(units);
+}
+
+root.querySelector(".units-toggle").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-units]");
+  if (button) setUnits(button.dataset.units);
+}, listenerOptions);
+
+// A typed fluid target is in the display units; keep its exact ml beside it.
+byId("target-rows").addEventListener("input", (event) => {
+  const input = event.target.closest('[data-rate="fluidMlph"]');
+  if (!input) return;
+  input.dataset.ml = input.value.trim() === "" ? "" : String(fromDisplay(Number(input.value), units));
+}, listenerOptions);
+
 byId("duration").addEventListener("change", () => {
   const duration = durationValue();
   if (Number.isFinite(duration) && duration >= 1 && duration <= MAX_DURATION_MIN) renderTargetRows(duration);
@@ -480,10 +571,10 @@ byId("apply-sweat-estimate").addEventListener("click", () => {
     showStatus("Enter both sweat rate and sweat sodium to apply a field-test estimate.");
     return;
   }
-  const sweatRateLph = Number(sweatRateText);
+  const sweatRateLph = largeToMl(Number(sweatRateText), units) / 1000;
   const sweatSodiumMgL = Number(sweatSodiumText);
   const durationHours = durationValue() / 60;
-  const allowedDeficitL = Number(byId("allowed-deficit").value || 0);
+  const allowedDeficitL = largeToMl(Number(byId("allowed-deficit").value || 0), units) / 1000;
   if (![sweatRateLph, sweatSodiumMgL, durationHours, allowedDeficitL].every(Number.isFinite) || sweatRateLph < 0 || sweatSodiumMgL < 0 || allowedDeficitL < 0 || durationHours <= 0) {
     showStatus("Sweat rate, sweat sodium, and allowed deficit must be non-negative numbers.");
     return;
@@ -491,7 +582,7 @@ byId("apply-sweat-estimate").addEventListener("click", () => {
   const fluidMlph = Math.max(0, (sweatRateLph * durationHours - allowedDeficitL) * 1000 / durationHours);
   const sodiumMgph = sweatRateLph * sweatSodiumMgL;
   for (const row of byId("target-rows").querySelectorAll("tr")) {
-    row.querySelector('[data-rate="fluidMlph"]').value = fluidMlph.toFixed(0);
+    setFluidInput(row.querySelector('[data-rate="fluidMlph"]'), Math.round(fluidMlph));
     row.querySelector('[data-rate="sodiumMgph"]').value = sodiumMgph.toFixed(0);
   }
   markChanged();
@@ -525,9 +616,10 @@ byId("planner-form").addEventListener("submit", async (event) => {
   showStatus("");
   try {
     const config = readConfig();
-    const diagnosis = diagnoseTargets(config);
+    const diagnosis = diagnoseTargets(config, { formatFluid });
     if (diagnosis.issues.length) {
       renderInfeasible({ issues: diagnosis.issues }, config, "Plan is infeasible");
+      showResults = () => renderInfeasible({ issues: diagnoseTargets(config, { formatFluid }).issues }, config, "Plan is infeasible");
       options.onResult?.({ status: "infeasible", reason: diagnosis.issues.map((issue) => issue.message).join(" ") });
       return;
     }
@@ -561,7 +653,7 @@ function cueText() {
     const key = formatTime(event.tMin);
     if (!cues.has(key)) cues.set(key, []);
     const line = event.kind === "sip" ? `Bottle ${event.bottleNumber} sip`
-      : event.kind === "water" ? `Vest water: ${Math.round(event.fluid * event.qty)} ml`
+      : event.kind === "water" ? `Vest water: ${formatVolume(event.fluid * event.qty, units)}`
         : `${event.label}${event.qty > 1 ? ` ×${event.qty}` : ""}`;
     cues.get(key).push(line);
   }
@@ -616,6 +708,10 @@ function restoreConfig(config) {
 }
 
 try {
+  if (options.units != null && normalizeUnits(options.units) !== options.units) {
+    throw new Error('Units must be "ml" or "floz".');
+  }
+  syncUnitLabels();
   const requestedDurationMin = options.durationMin;
   if (requestedDurationMin != null
     && (!Number.isFinite(requestedDurationMin) || requestedDurationMin < 1 || requestedDurationMin > MAX_DURATION_MIN)) {

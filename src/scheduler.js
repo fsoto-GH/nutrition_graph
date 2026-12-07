@@ -147,7 +147,10 @@ export function getCapacity(config) {
   };
 }
 
-export function diagnoseTargets(config) {
+const formatMl = (ml) => `${Math.round(ml).toLocaleString()} ml`;
+
+/** Targets the inventory can't meet. `formatFluid` writes volumes in messages (default: ml). */
+export function diagnoseTargets(config, { formatFluid = formatMl } = {}) {
   const targets = {
     carbs: targetCumulative(config.targets, config.durationMin, "carbs"),
     sodium: targetCumulative(config.targets, config.durationMin, "sodium"),
@@ -159,7 +162,7 @@ export function diagnoseTargets(config) {
   if (targets.fluid - capacity.totalFluid > fluidTolerance) {
     issues.push({
       code: "fluid-capacity",
-      message: `Fluid target is unreachable: need ${Math.round(targets.fluid).toLocaleString()} ml, carry at most ${Math.round(capacity.totalFluid).toLocaleString()} ml (shortfall ≈ ${Math.round(targets.fluid - capacity.totalFluid).toLocaleString()} ml).`,
+      message: `Fluid target is unreachable: need ${formatFluid(targets.fluid)}, carry at most ${formatFluid(capacity.totalFluid)} (shortfall ≈ ${formatFluid(targets.fluid - capacity.totalFluid)}).`,
     });
   }
 
@@ -183,7 +186,7 @@ export function diagnoseTargets(config) {
   if (requiredFluid - capacity.totalFluid > Math.max(config.vestSipMl, capacity.totalFluid * 0.01)) {
     issues.push({
       code: "concentration-capacity",
-      message: `The ${config.concentrationCapPct}% concentration cap is binding: ${Math.round(targets.carbs)} g carbs require about ${Math.round(requiredFluid).toLocaleString()} ml, but only ${Math.round(capacity.totalFluid).toLocaleString()} ml is available.`,
+      message: `The ${config.concentrationCapPct}% concentration cap is binding: ${Math.round(targets.carbs)} g carbs require about ${formatFluid(requiredFluid)}, but only ${formatFluid(capacity.totalFluid)} is available.`,
     });
   }
   return { issues, targets, capacity };

@@ -27,6 +27,13 @@
       </section>
 
       <form id="planner-form">
+        <div class="units-bar">
+          <div><strong>Units for this plan</strong><p>Applies to every volume, from targets to cues. Plans are saved in ml.</p></div>
+          <div class="units-toggle" role="group" aria-label="Volume units">
+            <button type="button" data-units="ml" aria-pressed="true">ml</button>
+            <button type="button" data-units="floz" aria-pressed="false">fl oz</button>
+          </div>
+        </div>
         <section class="panel setup-panel">
           <div class="section-heading">
             <div><p class="eyebrow">01 / YOUR SPLIT</p><h2>Set the conditions</h2></div>
@@ -46,7 +53,7 @@
           </div>
           <div class="table-wrap">
             <table class="target-table">
-              <thead><tr><th>TIME</th><th>CARBS <span>g/h</span></th><th>SODIUM <span>mg/h</span></th><th>FLUID <span>ml/h</span></th></tr></thead>
+              <thead><tr><th>TIME</th><th>CARBS <span>g/h</span></th><th>SODIUM <span>mg/h</span></th><th>FLUID <span id="fluid-rate-unit">ml/h</span></th></tr></thead>
               <tbody id="target-rows"></tbody>
             </table>
           </div>
@@ -63,9 +70,9 @@
             <div class="input-grid stint-grid rule-grid">
               <label>Concentration cap <span class="unit">% carbs by fluid</span><input id="concentration-cap" type="number" min="5" max="30" step="0.5" value="12" /></label>
               <label>Rolling window <span class="unit">minutes</span><input id="rolling-window" type="number" min="10" max="240" step="10" value="60" /></label>
-              <label>Sweat rate <span class="unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="0.1" placeholder="Not tested" /></label>
+              <label>Sweat rate <span class="unit" id="sweat-rate-unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="0.1" placeholder="Not tested" /></label>
               <label>Sweat sodium <span class="unit">mg / L, optional</span><input id="sweat-sodium" type="number" min="0" step="50" placeholder="Not tested" /></label>
-              <label>Allowed fluid deficit <span class="unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="0.1" placeholder="Optional" /></label>
+              <label>Allowed fluid deficit <span class="unit" id="allowed-deficit-unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="0.1" placeholder="Optional" /></label>
             </div>
             <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium for sodium. Review the hourly curve after applying.</p></div>
           </details>
@@ -91,7 +98,7 @@
         <div class="chart-grid">
           <article class="chart-card"><div class="chart-title"><h3>Carbohydrates</h3><span>grams</span></div><div id="chart-carbs"></div></article>
           <article class="chart-card"><div class="chart-title"><h3>Sodium</h3><span>milligrams</span></div><div id="chart-sodium"></div></article>
-          <article class="chart-card"><div class="chart-title"><h3>Fluid</h3><span>milliliters</span></div><div id="chart-fluid"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Fluid</h3><span id="fluid-chart-unit">milliliters</span></div><div id="chart-fluid"></div></article>
         </div>
         <article class="schedule-card">
           <div class="schedule-header"><div><p class="eyebrow">ON THE BIKE</p><h3>Timed cues</h3></div><span id="event-count" class="micro-copy"></span></div>
