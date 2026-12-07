@@ -57,50 +57,7 @@
             <div><p class="eyebrow">02 / WHAT YOU CARRY</p><h2>Pack your fuel</h2></div>
             <span class="micro-copy">Nutrients are per serving</span>
           </div>
-          <div class="inventory-grid">
-            <article class="item-card bottle-card">
-              <div class="item-title"><span class="item-icon bottle-icon" aria-hidden="true">▮</span><div><h3>Bottles</h3><p>Consumed in order · 12 sips each</p></div></div>
-              <label class="volume-field">Bottle volumes <span>ml, comma-separated</span><input id="bottle-volumes" type="text" value="710, 621, 621" aria-label="Bottle volumes in milliliters, comma-separated" /></label>
-              <div class="input-grid compact-grid">
-                <label>Carbs <span class="unit">g / bottle</span><input id="bottle-carbs" type="number" min="0" step="1" value="105" /></label>
-                <label>Sodium <span class="unit">mg / bottle</span><input id="bottle-sodium" type="number" min="0" step="25" value="1200" /></label>
-                <label>Sips <span class="unit">per bottle</span><input id="bottle-sips" type="number" min="1" max="24" step="1" value="12" /></label>
-              </div>
-            </article>
-            <article class="item-card">
-              <div class="item-title"><span class="item-icon gel-icon" aria-hidden="true">↗</span><div><h3>Gels</h3><p>Choose the smallest allowed portion</p></div></div>
-              <div class="input-grid compact-grid">
-                <label>Carbs <span class="unit">g / gel</span><input id="gel-carbs" type="number" min="1" step="1" value="45" /></label>
-                <label>Sodium <span class="unit">mg / gel</span><input id="gel-sodium" type="number" min="0" step="10" value="0" /></label>
-                <label>Stock <span class="unit">whole gels</span><input id="gel-stock" type="number" min="0" step="1" value="3" /></label>
-              </div>
-              <label class="select-field">Allowed portion
-                <select id="gel-portion"><option value="1" selected>Whole gel</option><option value="0.5">Half gel</option></select>
-              </label>
-              <label class="select-field">Gel minimum gap <span class="unit">minutes; optimizer uses the largest solid or general gap</span><input id="gel-gap" type="number" min="0" step="any" value="0" /></label>
-            </article>
-            <article class="item-card">
-              <div class="item-title"><span class="item-icon chew-icon" aria-hidden="true">◒</span><div><h3>Chews</h3><p>Water is scheduled around each piece</p></div></div>
-              <div class="input-grid compact-grid">
-                <label>Carbs <span class="unit">g / pack</span><input id="chew-carbs" type="number" min="1" step="1" value="60" /></label>
-                <label>Sodium <span class="unit">mg / pack</span><input id="chew-sodium" type="number" min="0" step="10" value="0" /></label>
-                <label>Stock <span class="unit">whole packs</span><input id="chew-stock" type="number" min="0" step="1" value="1" /></label>
-              </div>
-              <label class="select-field">Allowed portion
-                <select id="chew-portion"><option value="1">Whole pack</option><option value="0.5" selected>Half pack</option></select>
-              </label>
-              <label class="select-field">Chew minimum gap <span class="unit">minutes; optimizer uses the largest solid or general gap</span><input id="chew-gap" type="number" min="0" step="any" value="0" /></label>
-            </article>
-            <article class="item-card">
-              <div class="item-title"><span class="item-icon vest-icon" aria-hidden="true">⌁</span><div><h3>Hydration Vest</h3><p>30 ml reference sip · reserved for solids first</p></div></div>
-              <div class="input-grid compact-grid">
-                <label>Capacity <span class="unit">ml</span><input id="vest-volume" type="number" min="0" step="100" value="2000" /></label>
-                <label>Reference sip <span class="unit">ml</span><input id="vest-sip" type="number" min="10" step="10" value="30" /></label>
-                <label>Salt tabs <span class="unit">mg Na / tab</span><input id="salt-sodium" type="number" min="0" step="25" value="250" /></label>
-                <label>Tab stock <span class="unit">whole tabs</span><input id="salt-stock" type="number" min="0" step="1" value="0" /></label>
-              </div>
-            </article>
-          </div>
+          <div id="inventory" class="inventory"></div>
           <details class="advanced-rules">
             <summary>Advanced rules</summary>
             <div class="input-grid stint-grid rule-grid">

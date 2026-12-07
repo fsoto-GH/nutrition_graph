@@ -1,0 +1,120 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  addPreset,
+  applySodiumSuggestion,
+  duplicateItem,
+  emptyInventory,
+  inventoryConfig,
+  inventoryFromConfig,
+  isEmpty,
+  itemName,
+  itemSummary,
+  moveBottle,
+  packedTotals,
+  removeItem,
+  renderInventory,
+  setField,
+  sodiumSuggestion,
+} from "../src/inventory.js";
+import { createDefaultTargets, validateConfig } from "../src/scheduler.js";
+
+test("presets land in their group with unique ids, and the vest is added once", () => {
+  const state = emptyInventory();
+  assert.ok(isEmpty(state));
+  const bottle = addPreset(state, "bottle");
+  const gel = addPreset(state, "gel");
+  const salt = addPreset(state, "salt");
+  assert.equal(addPreset(state, "vest"), "vest");
+  assert.equal(addPreset(state, "vest"), "vest");
+  assert.deepEqual([state.bottles.length, state.solids.length, state.salts.length], [1, 1, 1]);
+  assert.equal(new Set([bottle, gel, salt, addPreset(state, "gel")]).size, 4);
+  assert.throws(() => addPreset(state, "caffeine"), /Unknown item type/);
+});
+
+test("bottles duplicate in place, reorder, and are named by position", () => {
+  const state = emptyInventory();
+  const first = addPreset(state, "bottle");
+  setField(state, first, "volumeMl", "710");
+  const copy = duplicateItem(state, first);
+  const third = addPreset(state, "bottle");
+  setField(state, third, "carbs", "52");
+  assert.deepEqual(state.bottles.map((b) => b.id), [first, copy, third]);
+  assert.equal(state.bottles[1].volumeMl, 710);
+
+  moveBottle(state, third, 0);
+  assert.deepEqual(state.bottles.map((b) => b.id), [third, first, copy]);
+  assert.equal(itemName(state, third), "Bottle 1");
+  assert.equal(itemName(state, copy), "Bottle 3");
+  moveBottle(state, third, 99);
+  assert.equal(state.bottles.at(-1).id, third);
+
+  removeItem(state, copy);
+  assert.equal(state.bottles.length, 2);
+});
+
+test("blank number fields become NaN so validation catches them", () => {
+  const state = emptyInventory();
+  const gel = addPreset(state, "gel");
+  setField(state, gel, "carbs", "");
+  setField(state, gel, "label", "Salted gel");
+  const config = { durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30, concentrationCapPct: 12, rollingWindowMin: 60, targets: createDefaultTargets(60), ...inventoryConfig(state) };
+  assert.ok(validateConfig(config).some((error) => error.startsWith("Salted gel:")));
+});
+
+test("inventory config round-trips, and the vest is optional", () => {
+  const state = emptyInventory();
+  addPreset(state, "bottle");
+  addPreset(state, "chew");
+  addPreset(state, "other-sodium");
+  const noVest = inventoryConfig(state);
+  assert.equal(noVest.vestVolumeMl, 0);
+  assert.equal(noVest.vestSipMl, 30);
+  assert.equal(noVest.solids.find((item) => item.type === "solid").waterNeededMl, 500);
+  assert.equal(noVest.solids.find((item) => item.type === "salt").waterNeededMl, 0);
+
+  addPreset(state, "vest");
+  const config = inventoryConfig(state);
+  const restored = inventoryFromConfig(config);
+  assert.deepEqual(inventoryConfig(restored), config);
+  assert.equal(restored.vest.volumeMl, 2000);
+});
+
+test("look-alike items stay distinct in their summaries", () => {
+  const state = emptyInventory();
+  const plain = addPreset(state, "gel");
+  const salted = addPreset(state, "gel");
+  setField(state, salted, "sodium", "200");
+  assert.notEqual(itemSummary(state, plain), itemSummary(state, salted));
+  assert.match(itemSummary(state, salted), /45 g · 200 mg/);
+});
+
+test("totals count everything packed and suggest salt tabs for a sodium gap", () => {
+  const state = emptyInventory();
+  addPreset(state, "bottle");                       // 105 g, 1200 mg, 621 ml
+  const gel = addPreset(state, "gel");              // 3 × 45 g
+  setField(state, gel, "sodium", "100");            // + 300 mg
+  addPreset(state, "vest");                         // 2000 ml
+  assert.deepEqual(packedTotals(state), { carbs: 240, sodium: 1500, fluidMl: 2621 });
+
+  const needed = { carbs: 200, sodium: 2400, fluidMl: 2000 };
+  assert.deepEqual(sodiumSuggestion(state, needed), { shortMg: 900, tabs: 4, perTabMg: 250, itemId: null });
+  const saltId = applySodiumSuggestion(state, needed);
+  assert.equal(state.salts.find((item) => item.id === saltId).stock, 4);
+  assert.equal(sodiumSuggestion(state, needed), null);
+
+  // With salt already packed, the shortfall raises its stock instead of adding a new item.
+  applySodiumSuggestion(state, { ...needed, sodium: 3000 });
+  assert.equal(state.salts.length, 1);
+  assert.equal(state.salts[0].stock, 6);
+});
+
+test("rendered names are escaped", () => {
+  const state = emptyInventory();
+  const id = addPreset(state, "other-solid");
+  setField(state, id, "label", '<img src=x onerror="alert(1)">');
+  const html = renderInventory(state, null);
+  assert.ok(!html.includes("<img"), "markup in a name must not render");
+  assert.match(html, /&lt;img src=x/);
+  assert.match(renderInventory(emptyInventory(), null), /Nothing packed yet/);
+});

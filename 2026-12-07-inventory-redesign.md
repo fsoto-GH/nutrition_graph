@@ -53,7 +53,8 @@ At the end of this phase the current UI still works: `readConfig` builds the v2 
    - **Solid fuel** and **Vest & sodium** are unordered rows with edit and remove.
    - Each group has a dropdown and an **Add** button. The dropdown lists that group's presets, then its saved items.
    - Remove the hard-coded marker class `solid-marker-chew` (`planner.js` L308); pick the marker style from the item's index or type instead.
-3. **Reordering.** Use pointer events (not the HTML drag-and-drop API, which is weak on touch) to show a placeholder and drop position. Up/down buttons give the same result without dragging.
+3. **Reordering.** Use pointer events (not the HTML drag-and-drop API, which is weak on touch) to move the row live while dragging. Keyboard users focus the ⠿ handle and press the up/down arrow keys, so there are no separate up/down buttons.
+   - Zero bottles is valid (a vest-only setup), now that section 02 can start empty.
 4. **Empty state:** "Nothing packed yet", "Load last setup", saved-item tiles, and the preset dropdown.
 5. **Totals bar.** Carried vs needed for carbs, sodium and fluid, using the section 01 targets × duration. When sodium falls short, suggest adding salt tabs.
 6. **Labels.** Every row and dropdown option shows `name · carbs · sodium`, so look-alike items stay distinct (the two-gels case).

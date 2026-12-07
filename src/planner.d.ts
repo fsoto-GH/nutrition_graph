@@ -77,6 +77,11 @@ export interface PlannerOptions {
     slotMin?: number;
     offsetMin?: number;
     solidGapMin?: number;
+    /**
+     * What section 02 starts with. Without it, section 02 starts empty.
+     * Ignored when `document` is given. A vest is packed when `vestVolumeMl` > 0.
+     */
+    inventory?: Partial<Pick<NutritionConfig, "bottles" | "solids" | "vestVolumeMl" | "vestSipMl">>;
   };
   document?: NutritionPlanDocument;
   onChange?: () => void;

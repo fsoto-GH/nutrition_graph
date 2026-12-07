@@ -124,3 +124,90 @@ test("planner colors, fonts, and radius come from overridable theme tokens", asy
   const planner = await readFile(new URL("../src/planner.js", import.meta.url), "utf8");
   assert.deepEqual(planner.match(/#[0-9a-f]{6}\b/gi) ?? [], [], "hard-coded colors in rendered markup");
 });
+
+test("section 02 starts empty and builds an inventory the planner can use", async () => {
+  const window = new Window({ url: "http://localhost:5173/" });
+  const previous = {};
+  for (const key of ["window", "document", "HTMLElement", "DOMParser", "AbortController", "Event", "KeyboardEvent"]) {
+    previous[key] = globalThis[key];
+    globalThis[key] = window[key];
+  }
+  const server = await createServer({ configFile: false, server: { middlewareMode: true } });
+  try {
+    const { mountPlanner } = await server.ssrLoadModule("/src/planner.js");
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    let changes = 0;
+    const planner = mountPlanner(host, { onChange: () => { changes += 1; } });
+    const root = host.shadowRoot;
+    const inventory = root.getElementById("inventory");
+    const add = (pickerId, value) => {
+      const select = root.getElementById(pickerId);
+      select.value = value;
+      select.dispatchEvent(new window.Event("input", { bubbles: true }));
+      root.querySelector(`[data-action="add"][data-picker="${pickerId}"]`).click();
+    };
+    const rows = (group) => [...root.getElementById("inventory").querySelectorAll(`[data-list="${group}"] .pack-row`)];
+    const names = (group) => rows(group).map((row) => row.querySelector("[data-name]").textContent);
+    const details = (group) => rows(group).map((row) => row.querySelector("[data-summary]").textContent);
+
+    assert.match(inventory.textContent, /Nothing packed yet/);
+    root.getElementById("preview-button").click();
+    assert.match(root.getElementById("status-message").textContent, /Add what you'll carry/);
+
+    add("add-any", "bottle");
+    assert.equal(changes, 1, "adding an item is a change; choosing in the picker is not");
+    assert.equal(rows("bottles").length, 1);
+    assert.ok(rows("bottles")[0].classList.contains("is-editing"), "a new item opens for editing");
+
+    const carbs = inventory.querySelector('[data-field="carbs"]');
+    carbs.value = "90";
+    carbs.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.match(details("bottles")[0], /90 g/);
+    assert.match(inventory.querySelector("[data-totals]").textContent, /90 \/ 420 g/);
+
+    inventory.querySelector('[data-action="duplicate"]').click();
+    add("add-bottles", "bottle");
+    assert.deepEqual(names("bottles"), ["Bottle 1", "Bottle 2", "Bottle 3"]);
+    assert.deepEqual(details("bottles").map((text) => text.split(" · ")[1]), ["90 g", "90 g", "105 g"]);
+
+    const lastHandle = rows("bottles")[2].querySelector('[data-action="drag"]');
+    lastHandle.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    assert.deepEqual(details("bottles").map((text) => text.split(" · ")[1]), ["90 g", "105 g", "90 g"]);
+
+    rows("bottles")[0].querySelector('[data-action="remove"]').click();
+    assert.deepEqual(names("bottles"), ["Bottle 1", "Bottle 2"]);
+
+    add("add-solids", "gel");
+    add("add-solids", "gel");
+    const nameInput = inventory.querySelector('[data-field="label"]');
+    nameInput.value = "Salted gel";
+    nameInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const sodium = rows("solids")[1].querySelector('[data-field="sodium"]');
+    sodium.value = "200";
+    sodium.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.deepEqual(names("solids"), ["Gel", "Salted gel"]);
+    add("add-extras", "vest");
+    assert.ok(root.querySelector('#add-extras option[value="vest"]').disabled, "only one vest");
+
+    root.getElementById("preview-button").click();
+    assert.equal(root.getElementById("results").dataset.state, "feasible", root.getElementById("status-message").textContent);
+    assert.match(root.getElementById("cue-strip").textContent, /Bottle 1 sip/);
+    planner.destroy();
+
+    const seeded = mountPlanner(host, {
+      embedded: true,
+      defaults: { inventory: { bottles: [{ volumeMl: 500, carbs: 60, sodium: 500, sips: 6 }], vestVolumeMl: 1500, vestSipMl: 30 } },
+    });
+    assert.deepEqual(names("bottles"), ["Bottle 1"]);
+    assert.match(root.getElementById("inventory").textContent, /1,500 ml water/);
+    seeded.destroy();
+  } finally {
+    await server.close();
+    window.happyDOM.abort();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});

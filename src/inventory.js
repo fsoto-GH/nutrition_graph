@@ -1,0 +1,350 @@
+import { targetCumulative, waterNeededForCarbs } from "./scheduler.js";
+
+/**
+ * Section 02 inventory: what the rider carries, kept as plain state and
+ * rendered from it. Three groups: bottles (ordered), solid fuel (unordered),
+ * and the vest plus sodium-only items. All volumes are millilitres.
+ */
+
+export const DEFAULT_VEST_SIP_ML = 30;
+
+/** Presets offered in each group's picker. `make()` returns a fresh item. */
+export const PRESETS = {
+  bottle: { group: "bottles", label: "New bottle", make: () => ({ volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }) },
+  gel: { group: "solids", label: "Gels", make: () => ({ label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, minGapMin: 0 }) },
+  chew: { group: "solids", label: "Chews", make: () => ({ label: "Chews", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, minGapMin: 0 }) },
+  "other-solid": { group: "solids", label: "Other solid", make: () => ({ label: "Other solid", type: "solid", carbs: 30, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
+  vest: { group: "extras", label: "Hydration Vest", make: () => ({ volumeMl: 2000, sipMl: DEFAULT_VEST_SIP_ML }) },
+  salt: { group: "extras", label: "Salt tabs", make: () => ({ label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 4, portion: 1, minGapMin: 0 }) },
+  "other-sodium": { group: "extras", label: "Other (sodium only)", make: () => ({ label: "Electrolyte", type: "salt", carbs: 0, sodium: 200, stock: 2, portion: 1, minGapMin: 0 }) },
+};
+
+const GROUPS = [
+  { key: "bottles", title: "Bottles", note: "Drunk in this order, top to bottom. Drag ⠿ or use the arrow keys on it to reorder." },
+  { key: "solids", title: "Solid fuel", note: "No set order: the optimizer picks when each one is eaten." },
+  { key: "extras", title: "Vest & sodium", note: "Plain water to wash down solids, plus sodium-only items." },
+];
+
+export function emptyInventory() {
+  return { bottles: [], solids: [], salts: [], vest: null, editing: null };
+}
+
+export function isEmpty(state) {
+  return !state.bottles.length && !state.solids.length && !state.salts.length && !state.vest;
+}
+
+function nextId(state, prefix) {
+  const used = new Set([...state.bottles, ...state.solids, ...state.salts].map((item) => item.id));
+  let n = 1;
+  while (used.has(`${prefix}-${n}`)) n += 1;
+  return `${prefix}-${n}`;
+}
+
+/** Add a preset and return the new item's id (the vest's id is "vest"). */
+export function addPreset(state, presetKey) {
+  const preset = PRESETS[presetKey];
+  if (!preset) throw new Error(`Unknown item type: ${presetKey}`);
+  const values = preset.make();
+  if (presetKey === "vest") {
+    if (state.vest) return "vest";
+    state.vest = values;
+    return "vest";
+  }
+  if (presetKey === "bottle") {
+    const item = { id: nextId(state, "bottle"), ...values };
+    state.bottles.push(item);
+    return item.id;
+  }
+  const list = values.type === "salt" ? state.salts : state.solids;
+  const item = { id: nextId(state, values.type === "salt" ? "sodium" : "solid"), ...values };
+  list.push(item);
+  return item.id;
+}
+
+/** Where an id lives: { list, index } for list items, { vest: true } for the vest. */
+export function locate(state, id) {
+  if (id === "vest") return state.vest ? { vest: true } : null;
+  for (const key of ["bottles", "solids", "salts"]) {
+    const index = state[key].findIndex((item) => item.id === id);
+    if (index >= 0) return { key, list: state[key], index };
+  }
+  return null;
+}
+
+export function findItem(state, id) {
+  const place = locate(state, id);
+  if (!place) return null;
+  return place.vest ? state.vest : place.list[place.index];
+}
+
+export function removeItem(state, id) {
+  const place = locate(state, id);
+  if (!place) return;
+  if (place.vest) state.vest = null;
+  else place.list.splice(place.index, 1);
+  if (state.editing === id) state.editing = null;
+}
+
+/** Copy a list item right after itself; returns the copy's id. */
+export function duplicateItem(state, id) {
+  const place = locate(state, id);
+  if (!place || place.vest) return null;
+  const source = place.list[place.index];
+  const prefix = place.key === "bottles" ? "bottle" : place.key === "salts" ? "sodium" : "solid";
+  const copy = { ...source, id: nextId(state, prefix) };
+  place.list.splice(place.index + 1, 0, copy);
+  return copy.id;
+}
+
+/** Move a bottle to `toIndex` (clamped). Only bottles have an order. */
+export function moveBottle(state, id, toIndex) {
+  const from = state.bottles.findIndex((bottle) => bottle.id === id);
+  if (from < 0) return;
+  const [bottle] = state.bottles.splice(from, 1);
+  state.bottles.splice(Math.max(0, Math.min(toIndex, state.bottles.length)), 0, bottle);
+}
+
+/** Set one field from an input's raw value. Text fields stay strings; others become numbers (NaN when blank). */
+export function setField(state, id, field, raw) {
+  const item = findItem(state, id);
+  if (!item || !(field in item)) return;
+  item[field] = field === "label" ? String(raw) : raw === "" ? NaN : Number(raw);
+}
+
+/** The inventory part of a NutritionConfig. */
+export function inventoryConfig(state) {
+  return {
+    bottles: state.bottles.map(({ id, volumeMl, carbs, sodium, sips }) => ({ id, volumeMl, carbs, sodium, sips })),
+    solids: [
+      ...state.solids.map((item) => ({ ...item, waterNeededMl: waterNeededForCarbs(item.carbs) })),
+      ...state.salts.map((item) => ({ ...item, carbs: 0, portion: 1, waterNeededMl: 0 })),
+    ],
+    vestVolumeMl: state.vest ? state.vest.volumeMl : 0,
+    vestSipMl: state.vest ? state.vest.sipMl : DEFAULT_VEST_SIP_ML,
+  };
+}
+
+/** Inventory state from a NutritionConfig (or the inventory part of one). */
+export function inventoryFromConfig(config) {
+  const state = emptyInventory();
+  for (const [index, bottle] of (config.bottles ?? []).entries()) {
+    state.bottles.push({
+      id: typeof bottle.id === "string" && bottle.id ? bottle.id : `bottle-${index + 1}`,
+      volumeMl: bottle.volumeMl, carbs: bottle.carbs, sodium: bottle.sodium, sips: bottle.sips,
+    });
+  }
+  for (const [index, item] of (config.solids ?? []).entries()) {
+    const { waterNeededMl, ...rest } = item;
+    const entry = { ...rest, id: typeof item.id === "string" && item.id ? item.id : `item-${index + 1}` };
+    (item.type === "salt" ? state.salts : state.solids).push(entry);
+  }
+  if (config.vestVolumeMl > 0) state.vest = { volumeMl: config.vestVolumeMl, sipMl: config.vestSipMl ?? DEFAULT_VEST_SIP_ML };
+  return state;
+}
+
+/** Everything packed, counting full bottles and full stock. */
+export function packedTotals(state) {
+  const bottles = state.bottles.reduce((sum, b) => ({
+    carbs: sum.carbs + num(b.carbs), sodium: sum.sodium + num(b.sodium), fluidMl: sum.fluidMl + num(b.volumeMl),
+  }), { carbs: 0, sodium: 0, fluidMl: 0 });
+  const eaten = [...state.solids, ...state.salts].reduce((sum, item) => ({
+    carbs: sum.carbs + (item.type === "salt" ? 0 : num(item.carbs) * num(item.stock)),
+    sodium: sum.sodium + num(item.sodium) * num(item.stock),
+  }), { carbs: 0, sodium: 0 });
+  return {
+    carbs: bottles.carbs + eaten.carbs,
+    sodium: bottles.sodium + eaten.sodium,
+    fluidMl: bottles.fluidMl + (state.vest ? num(state.vest.volumeMl) : 0),
+  };
+}
+
+export function neededTotals(targets, durationMin) {
+  return {
+    carbs: targetCumulative(targets, durationMin, "carbs"),
+    sodium: targetCumulative(targets, durationMin, "sodium"),
+    fluidMl: targetCumulative(targets, durationMin, "fluid"),
+  };
+}
+
+/** Salt tabs that would close a sodium shortfall, or null when there is none. */
+export function sodiumSuggestion(state, needed) {
+  const short = needed.sodium - packedTotals(state).sodium;
+  if (!(short > 0.5)) return null;
+  const tab = state.salts.find((item) => num(item.sodium) > 0);
+  const perTab = tab ? num(tab.sodium) : PRESETS.salt.make().sodium;
+  return { shortMg: short, tabs: Math.ceil(short / perTab), perTabMg: perTab, itemId: tab?.id ?? null };
+}
+
+/** Close the sodium shortfall: raise the first salt item's stock, or add salt tabs. */
+export function applySodiumSuggestion(state, needed) {
+  const suggestion = sodiumSuggestion(state, needed);
+  if (!suggestion) return null;
+  if (suggestion.itemId) {
+    const item = findItem(state, suggestion.itemId);
+    item.stock = num(item.stock) + suggestion.tabs;
+    return item.id;
+  }
+  const id = addPreset(state, "salt");
+  findItem(state, id).stock = suggestion.tabs;
+  return id;
+}
+
+function num(value) {
+  return Number.isFinite(value) ? value : 0;
+}
+
+/* ---------- rendering ---------- */
+
+export function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+}
+
+export function formatAmount(value) {
+  if (!Number.isFinite(value)) return "–";
+  return (Math.round(value * 10) / 10).toLocaleString();
+}
+
+function portionText(portion) {
+  return portion === 0.5 ? "half portions" : "whole";
+}
+
+export function itemName(state, id) {
+  if (id === "vest") return "Hydration Vest";
+  const bottleIndex = state.bottles.findIndex((bottle) => bottle.id === id);
+  if (bottleIndex >= 0) return `Bottle ${bottleIndex + 1}`;
+  const item = findItem(state, id);
+  return item?.label?.trim() || "Unnamed item";
+}
+
+/** One-line detail. Look-alike items stay distinct because carbs and sodium always show. */
+export function itemSummary(state, id) {
+  const item = findItem(state, id);
+  if (!item) return "";
+  const f = formatAmount;
+  if (id === "vest") return `${f(item.volumeMl)} ml water · ${f(item.sipMl)} ml sips`;
+  if (state.bottles.includes(item)) return `${f(item.volumeMl)} ml · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${f(item.sips)} sips`;
+  if (item.type === "salt") return `×${f(item.stock)} · ${f(item.sodium)} mg`;
+  return `×${f(item.stock)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${portionText(item.portion)}`;
+}
+
+function numberField(id, field, label, value, attrs = 'min="0" step="any"') {
+  return `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(value) ? value : ""}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
+}
+
+function editor(state, id) {
+  const item = findItem(state, id);
+  const eid = escapeHtml(id);
+  let fields;
+  if (id === "vest") {
+    fields = numberField(id, "volumeMl", 'Capacity <span class="unit">ml</span>', item.volumeMl, 'min="0" step="50"')
+      + numberField(id, "sipMl", 'Reference sip <span class="unit">ml</span>', item.sipMl, 'min="1" step="5"');
+  } else if (state.bottles.includes(item)) {
+    fields = numberField(id, "volumeMl", 'Volume <span class="unit">ml</span>', item.volumeMl, 'min="1" step="any"')
+      + numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs)
+      + numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium)
+      + numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"');
+  } else {
+    const name = `<label class="pack-field-wide">Name<input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`;
+    if (item.type === "salt") {
+      fields = name
+        + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
+        + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"');
+    } else {
+      fields = name
+        + numberField(id, "carbs", 'Carbs <span class="unit">g each</span>', item.carbs)
+        + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
+        + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"')
+        + `<label>Portion<select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
+        + numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin)
+        + `<p class="pack-note" data-water>About ${formatAmount(waterNeededForCarbs(item.carbs))} ml of vest water after each whole one.</p>`;
+    }
+  }
+  return `<div class="pack-editor"><div class="pack-fields">${fields}</div><button type="button" class="text-button" data-action="done" data-id="${eid}">Done</button></div>`;
+}
+
+function row(state, id, { ordered = false } = {}) {
+  const eid = escapeHtml(id);
+  const name = escapeHtml(itemName(state, id));
+  const editing = state.editing === id;
+  const handle = ordered
+    ? `<button type="button" class="pack-handle" data-action="drag" data-id="${eid}" aria-label="Reorder ${name}. Use the up and down arrow keys, or drag.">⠿</button>`
+    : "";
+  const duplicate = id !== "vest"
+    ? `<button type="button" class="pack-icon" data-action="duplicate" data-id="${eid}" aria-label="Duplicate ${name}" title="Duplicate">⧉</button>`
+    : "";
+  return `<li class="pack-row${ordered ? " pack-row-ordered" : ""}${editing ? " is-editing" : ""}" data-id="${eid}">
+    <div class="pack-line">${handle}<strong class="pack-name" data-name>${name}</strong><span class="pack-detail" data-summary>${escapeHtml(itemSummary(state, id))}</span>
+      <span class="pack-actions">${duplicate}<button type="button" class="pack-icon" data-action="${editing ? "done" : "edit"}" data-id="${eid}" aria-label="${editing ? "Finish editing" : "Edit"} ${name}" aria-expanded="${editing}" title="Edit">✎</button><button type="button" class="pack-icon" data-action="remove" data-id="${eid}" aria-label="Remove ${name}" title="Remove">✕</button></span>
+    </div>${editing ? editor(state, id) : ""}</li>`;
+}
+
+function picker(id, label, options) {
+  return `<div class="pack-add"><select id="${id}" aria-label="${label}" data-no-change>${options}</select><button type="button" class="button button-secondary" data-action="add" data-picker="${id}">Add</button></div>`;
+}
+
+function presetOptions(group, state) {
+  return Object.entries(PRESETS)
+    .filter(([, preset]) => preset.group === group)
+    .map(([key, preset]) => `<option value="${key}"${key === "vest" && state.vest ? " disabled" : ""}>${preset.label}${key === "vest" && state.vest ? " (packed)" : ""}</option>`)
+    .join("");
+}
+
+function groupTotal(state, key) {
+  const totals = packedTotals({ ...emptyInventory(), [key === "extras" ? "salts" : key]: state[key === "extras" ? "salts" : key], vest: key === "extras" ? state.vest : null });
+  if (key === "bottles") return `${formatAmount(totals.fluidMl)} ml`;
+  if (key === "solids") return `${formatAmount(totals.carbs)} g`;
+  return [state.vest ? `${formatAmount(totals.fluidMl)} ml` : "", totals.sodium ? `${formatAmount(totals.sodium)} mg` : ""].filter(Boolean).join(" · ");
+}
+
+function groupHtml(state, group) {
+  const ids = group.key === "bottles" ? state.bottles.map((b) => b.id)
+    : group.key === "solids" ? state.solids.map((s) => s.id)
+      : [...(state.vest ? ["vest"] : []), ...state.salts.map((s) => s.id)];
+  const rows = ids.map((id) => row(state, id, { ordered: group.key === "bottles" })).join("");
+  const list = ids.length
+    ? `<${group.key === "bottles" ? "ol" : "ul"} class="pack-list" data-list="${group.key}">${rows}</${group.key === "bottles" ? "ol" : "ul"}>`
+    : `<p class="pack-empty">Nothing here yet.</p>`;
+  const pickerLabels = { bottles: "Bottle to add", solids: "Solid fuel to add", extras: "Vest or sodium item to add" };
+  return `<section class="pack-group pack-group-${group.key}" aria-label="${group.title}">
+    <header class="pack-group-head"><div><h3>${escapeHtml(group.title)}</h3><p>${escapeHtml(group.note)}</p></div><span class="pack-group-total">${groupTotal(state, group.key)}</span></header>
+    ${list}
+    ${picker(`add-${group.key}`, pickerLabels[group.key], presetOptions(group.key, state))}
+  </section>`;
+}
+
+function meter(label, carried, needed, unit) {
+  const ratio = needed > 0 ? Math.min(1, carried / needed) : 1;
+  const short = needed - carried > Math.max(1, needed * 0.005);
+  return `<span class="pack-meter-label">${label}</span>
+    <span class="pack-meter pack-meter-${label.toLowerCase()}"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
+    <span class="pack-meter-value${short ? " is-short" : ""}">${formatAmount(Math.round(carried))} / ${formatAmount(Math.round(needed))} ${unit}${short ? "" : " ✓"}</span>`;
+}
+
+/** Carried vs needed. `needed` is null when the targets in 01 can't be read. */
+export function renderTotals(state, needed) {
+  if (isEmpty(state)) return "";
+  if (!needed) return `<p class="pack-note">Fix the split and hourly targets above to compare what you carry against them.</p>`;
+  const carried = packedTotals(state);
+  const suggestion = sodiumSuggestion(state, needed);
+  const advice = suggestion
+    ? `<p class="pack-advice">${formatAmount(Math.round(suggestion.shortMg))} mg short on sodium. ${suggestion.tabs} × ${formatAmount(suggestion.perTabMg)} mg salt tab${suggestion.tabs === 1 ? "" : "s"} would cover it. <button type="button" class="text-button" data-action="add-sodium">${suggestion.itemId ? "Add to stock" : "Add salt tabs"}</button></p>`
+    : "";
+  return `<h3>Carried vs needed for the split</h3>
+    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, "ml")}</div>${advice}`;
+}
+
+/** The whole of section 02's item area. */
+export function renderInventory(state, needed) {
+  if (isEmpty(state)) {
+    const options = GROUPS.map((group) => `<optgroup label="${escapeHtml(group.title)}">${presetOptions(group.key, state)}</optgroup>`).join("");
+    return `<div class="pack-empty-state">
+      <h3>Nothing packed yet</h3>
+      <p>Add what you'll carry. Each preset starts with typical values you can edit.</p>
+      ${picker("add-any", "Item to add", options)}
+    </div>`;
+  }
+  return `<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed)}</div>
+    ${GROUPS.map((group) => groupHtml(state, group)).join("")}`;
+}

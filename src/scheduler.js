@@ -66,7 +66,8 @@ export function validateConfig(config) {
   if (!Number.isFinite(config.durationMin) || config.durationMin <= 0) errors.push("Enter a split duration greater than zero.");
   if (!Number.isInteger(config.slotMin) || config.slotMin <= 0) errors.push("Sip cadence must be a positive whole number of minutes.");
   if (!Number.isFinite(config.offsetMin) || config.offsetMin <= 0 || config.offsetMin >= config.slotMin) errors.push("Solid offset must be greater than zero and less than the sip cadence.");
-  if (!Array.isArray(config.bottles) || config.bottles.length === 0) errors.push("Add at least one bottle.");
+  // Zero bottles is valid: a rider may carry only a vest.
+  if (!Array.isArray(config.bottles)) errors.push("Bottles are missing.");
   for (const [index, bottle] of (Array.isArray(config.bottles) ? config.bottles : []).entries()) {
     const name = bottleLabel(bottle, index);
     if (!bottle || typeof bottle !== "object") {

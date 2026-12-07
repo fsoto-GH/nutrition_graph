@@ -316,7 +316,7 @@ test("bottle validation names the bottle at fault", () => {
   assert.ok(errors.includes("Bottle 2: sips must be a positive whole number."), errors.join(" | "));
   assert.ok(errors.includes("Bottle 3: enter a positive volume."), errors.join(" | "));
   assert.ok(errors.includes("Bottle 3: nutrients must be non-negative numbers."), errors.join(" | "));
-  assert.ok(validateConfig(makeConfig({ bottles: [] })).includes("Add at least one bottle."));
+  assert.deepEqual(validateConfig(makeConfig({ bottles: [] })), [], "a vest-only setup is valid");
 });
 
 test("greedy preview uses the first packed solid that needs water", () => {

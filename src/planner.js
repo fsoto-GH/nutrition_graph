@@ -14,6 +14,25 @@ import {
   validateConfig,
   waterNeededForCarbs,
 } from "./scheduler.js";
+import {
+  addPreset,
+  applySodiumSuggestion,
+  duplicateItem,
+  emptyInventory,
+  findItem,
+  formatAmount,
+  inventoryConfig,
+  inventoryFromConfig,
+  isEmpty,
+  itemName,
+  itemSummary,
+  moveBottle,
+  neededTotals,
+  removeItem,
+  renderInventory,
+  renderTotals,
+  setField,
+} from "./inventory.js";
 import { optimizeSchedule } from "./optimizer.js";
 import { createPlanDocument, validatePlanDocument } from "./document.js";
 import template from "./planner.html?raw";
@@ -65,6 +84,7 @@ let currentEvents = [];
 let currentDocument = null;
 let revision = 0;
 let destroyed = false;
+let inventory = emptyInventory();
 
 function numberValue(id, label) {
   const value = Number(byId(id).value);
@@ -107,66 +127,16 @@ function escapeAttribute(value) {
 }
 
 function readConfig() {
-  const durationMin = durationValue();
-  const gelCarbs = numberValue("gel-carbs", "Gel carbs");
-  const chewCarbs = numberValue("chew-carbs", "Chew carbs");
-  const bottleVolumes = byId("bottle-volumes").value.split(",").map((part) => Number(part.trim()));
-  if (!bottleVolumes.length || bottleVolumes.some((volume) => !Number.isFinite(volume) || volume <= 0)) {
-    throw new Error("Bottle volumes must be positive numbers separated by commas.");
-  }
-  const targets = readTargetRows();
-  // The current form shares one mix across bottles; each bottle still carries its own values.
-  const bottleMix = {
-    carbs: numberValue("bottle-carbs", "Bottle carbs"),
-    sodium: numberValue("bottle-sodium", "Bottle sodium"),
-    sips: numberValue("bottle-sips", "Sips per bottle"),
-  };
+  if (isEmpty(inventory)) throw new Error("Add what you'll carry in section 02 before planning.");
   const config = {
-    durationMin,
+    durationMin: durationValue(),
     slotMin: numberValue("slot", "Sip cadence"),
     offsetMin: numberValue("offset", "Solid offset"),
     solidGapMin: numberValue("solid-gap", "Minimum solid gap"),
-    bottles: bottleVolumes.map((volumeMl) => ({ volumeMl, ...bottleMix })),
-    vestVolumeMl: numberValue("vest-volume", "Vest capacity"),
-    vestSipMl: numberValue("vest-sip", "Vest sip size"),
     concentrationCapPct: numberValue("concentration-cap", "Concentration cap"),
     rollingWindowMin: numberValue("rolling-window", "Rolling window"),
-    targets,
-    solids: [
-      {
-        id: "gel",
-        label: "Gel",
-        type: "solid",
-        carbs: gelCarbs,
-        sodium: numberValue("gel-sodium", "Gel sodium"),
-        stock: numberValue("gel-stock", "Gel stock"),
-        portion: numberValue("gel-portion", "Gel portion"),
-        waterNeededMl: waterNeededForCarbs(gelCarbs),
-        minGapMin: numberValue("gel-gap", "Gel minimum gap"),
-      },
-      {
-        id: "chew",
-        label: "Chew",
-        type: "solid",
-        carbs: chewCarbs,
-        sodium: numberValue("chew-sodium", "Chew sodium"),
-        stock: numberValue("chew-stock", "Chew stock"),
-        portion: numberValue("chew-portion", "Chew portion"),
-        waterNeededMl: waterNeededForCarbs(chewCarbs),
-        minGapMin: numberValue("chew-gap", "Chew minimum gap"),
-      },
-      {
-        id: "salt",
-        label: "Salt tab",
-        type: "salt",
-        carbs: 0,
-        sodium: numberValue("salt-sodium", "Sodium per salt tab"),
-        stock: numberValue("salt-stock", "Salt tab stock"),
-        portion: 1,
-        waterNeededMl: 0,
-        minGapMin: 0,
-      },
-    ],
+    targets: readTargetRows(),
+    ...inventoryConfig(inventory),
   };
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join(" "));
@@ -301,13 +271,13 @@ function renderFuelTimeline(config, events) {
     const label = bottle ? `B${bottle}` : "";
     const minutes = Math.min(config.slotMin, config.durationMin - slot * config.slotMin);
     const title = `${formatTime(slot * config.slotMin)} · ${bottle ? `Bottle ${bottle} sip` : "No bottle sip"}`;
-    return `<span class="bottle-segment ${bottle ? `bottle-${bottle}` : "bottle-empty"}" style="width:${minutes / config.durationMin * 100}%" title="${escapeAttribute(title)}">${label}</span>`;
+    return `<span class="bottle-segment ${bottle ? `bottle-${((bottle - 1) % 3) + 1}` : "bottle-empty"}" style="width:${minutes / config.durationMin * 100}%" title="${escapeAttribute(title)}">${label}</span>`;
   }).join("");
   const solids = events.filter((event) => event.kind === "solid").sort((a, b) => a.tMin - b.tMin);
   byId("solid-lane").innerHTML = solids.length ? solids.map((event, index) => {
     const label = `${event.label}${event.qty > 1 ? ` ×${event.qty}` : ""}`;
     const description = `${formatTime(event.tMin)} · ${label}`;
-    return `<span class="solid-marker ${event.itemId === "chew" ? "solid-marker-chew" : ""} solid-row-${index % 2}" style="left:${event.tMin / config.durationMin * 100}%" title="${escapeAttribute(description)}" aria-label="${escapeAttribute(description)}"><span>${escapeHtml(label)}<small>${formatTime(event.tMin)}</small></span></span>`;
+    return `<span class="solid-marker ${config.solids.findIndex((item) => item.id === event.itemId) % 2 === 1 ? "solid-marker-alt" : ""} solid-row-${index % 2}" style="left:${event.tMin / config.durationMin * 100}%" title="${escapeAttribute(description)}" aria-label="${escapeAttribute(description)}"><span>${escapeHtml(label)}<small>${formatTime(event.tMin)}</small></span></span>`;
   }).join("") : '<span class="timeline-empty">No gels or chews scheduled</span>';
 }
 
@@ -361,9 +331,135 @@ function setBusy(isBusy) {
   byId("optimize-button").querySelector("span:first-child").textContent = isBusy ? "Optimizing…" : "Optimize plan";
 }
 
+/* ---------- section 02: inventory ---------- */
+
+/** Totals needed over the split, or null while 01 holds invalid values. */
+function neededNow() {
+  try {
+    const durationMin = durationValue();
+    const targets = readTargetRows();
+    if (!(durationMin > 0) || !targets.length) return null;
+    const needed = neededTotals(targets, durationMin);
+    return Object.values(needed).every(Number.isFinite) ? needed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Redraw section 02 and put focus back on the element that matches `focusSelector`. */
+function renderInventoryArea(focusSelector = null) {
+  byId("inventory").innerHTML = renderInventory(inventory, neededNow());
+  if (focusSelector) byId("inventory").querySelector(focusSelector)?.focus();
+}
+
+function updateTotals() {
+  const totals = byId("inventory").querySelector("[data-totals]");
+  if (totals) totals.innerHTML = renderTotals(inventory, neededNow());
+}
+
+/** After a structural change (add, remove, reorder): redraw, then invalidate any saved result. */
+function inventoryChanged(focusSelector) {
+  renderInventoryArea(focusSelector);
+  markChanged();
+}
+
+const cssId = (id) => id.replace(/["\\]/g, "\\$&");
+
+byId("inventory").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button || button.dataset.action === "drag") return;
+  const { action, id } = button.dataset;
+  if (action === "add") {
+    const preset = byId("inventory").querySelector(`#${button.dataset.picker}`)?.value;
+    if (!preset) return;
+    const newId = addPreset(inventory, preset);
+    inventory.editing = newId;
+    inventoryChanged(`[data-id="${cssId(newId)}"][data-field]`);
+  } else if (action === "edit") {
+    inventory.editing = id;
+    renderInventoryArea(`[data-id="${cssId(id)}"][data-field]`);
+  } else if (action === "done") {
+    inventory.editing = null;
+    renderInventoryArea(`button[data-action="edit"][data-id="${cssId(id)}"]`);
+  } else if (action === "duplicate") {
+    const copyId = duplicateItem(inventory, id);
+    if (copyId) inventoryChanged(`button[data-action="duplicate"][data-id="${cssId(copyId)}"]`);
+  } else if (action === "remove") {
+    removeItem(inventory, id);
+    inventoryChanged(isEmpty(inventory) ? "#add-any" : null);
+  } else if (action === "add-sodium") {
+    const needed = neededNow();
+    if (needed && applySodiumSuggestion(inventory, needed)) inventoryChanged();
+  }
+}, listenerOptions);
+
+// Typing edits one field in place; only the row's summary and the totals redraw, so focus stays put.
+byId("inventory").addEventListener("input", (event) => {
+  const field = event.target.closest("[data-field]");
+  if (!field) return;
+  const { id } = field.dataset;
+  setField(inventory, id, field.dataset.field, field.value);
+  const row = byId("inventory").querySelector(`.pack-row[data-id="${cssId(id)}"]`);
+  if (row) {
+    row.querySelector("[data-summary]").textContent = itemSummary(inventory, id);
+    row.querySelector("[data-name]").textContent = itemName(inventory, id);
+    const water = row.querySelector("[data-water]");
+    const item = findItem(inventory, id);
+    if (water && item) water.textContent = `About ${formatAmount(waterNeededForCarbs(item.carbs))} ml of vest water after each whole one.`;
+  }
+  updateTotals();
+}, listenerOptions);
+
+// Bottles reorder from their handle: arrow keys, or drag with any pointer.
+byId("inventory").addEventListener("keydown", (event) => {
+  const handle = event.target.closest('[data-action="drag"]');
+  if (!handle || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+  event.preventDefault();
+  const index = inventory.bottles.findIndex((bottle) => bottle.id === handle.dataset.id);
+  const to = index + (event.key === "ArrowUp" ? -1 : 1);
+  if (index < 0 || to < 0 || to >= inventory.bottles.length) return;
+  moveBottle(inventory, handle.dataset.id, to);
+  inventoryChanged(`[data-action="drag"][data-id="${cssId(handle.dataset.id)}"]`);
+}, listenerOptions);
+
+byId("inventory").addEventListener("pointerdown", (event) => {
+  const handle = event.target.closest('[data-action="drag"]');
+  if (!handle || event.button > 0) return;
+  event.preventDefault();
+  const row = handle.closest(".pack-row");
+  const list = row.parentElement;
+  const startOrder = [...list.children].map((item) => item.dataset.id).join();
+  row.classList.add("is-dragging");
+  // Listen on the document, not the handle: moving the row in the DOM drops
+  // pointer capture, and the handle would never hear pointerup.
+  const doc = host.ownerDocument;
+  const move = (moveEvent) => {
+    const others = [...list.children].filter((item) => item !== row);
+    const before = others.find((item) => {
+      const box = item.getBoundingClientRect();
+      return moveEvent.clientY < box.top + box.height / 2;
+    });
+    list.insertBefore(row, before ?? null);
+  };
+  const finish = () => {
+    doc.removeEventListener("pointermove", move);
+    doc.removeEventListener("pointerup", finish);
+    doc.removeEventListener("pointercancel", finish);
+    row.classList.remove("is-dragging");
+    const order = [...list.children].map((item) => item.dataset.id);
+    if (order.join() === startOrder) return;
+    inventory.bottles.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    inventoryChanged(`[data-action="drag"][data-id="${cssId(handle.dataset.id)}"]`);
+  };
+  doc.addEventListener("pointermove", move, listenerOptions);
+  doc.addEventListener("pointerup", finish, listenerOptions);
+  doc.addEventListener("pointercancel", finish, listenerOptions);
+}, listenerOptions);
+
 byId("duration").addEventListener("change", () => {
   const duration = durationValue();
   if (Number.isFinite(duration) && duration >= 1 && duration <= MAX_DURATION_MIN) renderTargetRows(duration);
+  updateTotals();
 }, listenerOptions);
 
 byId("reset-targets").addEventListener("click", () => {
@@ -374,6 +470,7 @@ byId("reset-targets").addEventListener("click", () => {
   }
   renderTargetRows(duration, [DEFAULT_TARGET_RATES]);
   markChanged();
+  updateTotals();
 }, listenerOptions);
 
 byId("apply-sweat-estimate").addEventListener("click", () => {
@@ -398,6 +495,7 @@ byId("apply-sweat-estimate").addEventListener("click", () => {
     row.querySelector('[data-rate="sodiumMgph"]').value = sodiumMgph.toFixed(0);
   }
   markChanged();
+  updateTotals();
   showStatus("Sweat estimate applied to the hourly fluid and sodium targets. Review each hour before optimizing.", "success");
 }, listenerOptions);
 
@@ -497,43 +595,18 @@ byId("download-cues").addEventListener("click", () => {
 }, listenerOptions);
 
 function restoreConfig(config) {
-  const gel = config.solids.find((item) => item.id === "gel");
-  const chew = config.solids.find((item) => item.id === "chew");
-  const salt = config.solids.find((item) => item.id === "salt");
-  const [firstBottle] = config.bottles;
-  const sharedMix = config.bottles.every((bottle) => bottle.carbs === firstBottle.carbs
-    && bottle.sodium === firstBottle.sodium && bottle.sips === firstBottle.sips);
-  if (!gel || !chew || !salt || config.solids.length !== 3 || !sharedMix) {
-    throw new Error("This planner cannot edit the saved inventory.");
-  }
   const values = {
     duration: options.embedded ? config.durationMin : config.durationMin / 60,
     slot: config.slotMin,
     offset: config.offsetMin,
     "solid-gap": config.solidGapMin,
-    "bottle-volumes": config.bottles.map((bottle) => bottle.volumeMl).join(", "),
-    "bottle-carbs": firstBottle.carbs,
-    "bottle-sodium": firstBottle.sodium,
-    "bottle-sips": firstBottle.sips,
-    "vest-volume": config.vestVolumeMl,
-    "vest-sip": config.vestSipMl,
     "concentration-cap": config.concentrationCapPct,
     "rolling-window": config.rollingWindowMin,
-    "gel-carbs": gel.carbs,
-    "gel-sodium": gel.sodium,
-    "gel-stock": gel.stock,
-    "gel-portion": gel.portion,
-    "gel-gap": gel.minGapMin,
-    "chew-carbs": chew.carbs,
-    "chew-sodium": chew.sodium,
-    "chew-stock": chew.stock,
-    "chew-portion": chew.portion,
-    "chew-gap": chew.minGapMin,
-    "salt-sodium": salt.sodium,
-    "salt-stock": salt.stock,
   };
   for (const [id, value] of Object.entries(values)) byId(id).value = String(value);
+  inventory = inventoryFromConfig(config);
   renderTargetRows(config.durationMin, config.targets);
+  renderInventoryArea();
   const rows = [...byId("target-rows").querySelectorAll("tr")];
   if (rows.length !== config.targets.length || rows.some((row, i) =>
     Number(row.dataset.start) !== config.targets[i].startMin ||
@@ -575,6 +648,9 @@ try {
       throw new Error("Invalid cadence or spacing defaults.");
     }
     renderTargetRows(durationMin, [DEFAULT_TARGET_RATES]);
+    // Section 02 starts empty unless the host supplies a starting inventory.
+    if (options.defaults?.inventory) inventory = inventoryFromConfig(options.defaults.inventory);
+    renderInventoryArea();
   }
 } catch (error) {
   controller.abort();
@@ -591,7 +667,13 @@ function markChanged() {
   }
   options.onChange?.();
 }
-byId("planner-form").addEventListener("input", markChanged, listenerOptions);
+byId("planner-form").addEventListener("input", (event) => {
+  // Choosing an option in an "add" picker changes nothing until Add is pressed.
+  if (event.target.closest?.("[data-no-change]")) return;
+  markChanged();
+  // Targets in 01 feed the carried-vs-needed totals in 02.
+  if (!event.target.closest?.("#inventory")) updateTotals();
+}, listenerOptions);
 
 return {
   getDocument() {

@@ -30,7 +30,9 @@ planner.destroy();
 `durationMin` is minutes, from 1 to 1,440 inclusive; cadence and gaps are
 minutes. Nutrients use grams carbohydrate, milligrams sodium, and milliliters
 fluid. `embedded: true` hides standalone branding and places cadence and spacing
-overrides behind a disclosure. An optimized, feasible plan produces a JSON-serializable version 2
+overrides behind a disclosure. The inventory ("what you carry") starts empty; pass
+`defaults.inventory` (any of `bottles`, `solids`, `vestVolumeMl`, `vestSipMl`, in
+the plan document's config shape) to start with items packed. An optimized, feasible plan produces a JSON-serializable version 2
 document with its configuration, events, and pinned solver version. In version 2,
 each bottle carries its own `carbs`, `sodium` and `sips`; version 1 documents are
 not read. `getDocument`
