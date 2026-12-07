@@ -25,6 +25,15 @@ function makeVariable(name, kind, slot, item = null) {
   return { name, kind, slot, item };
 }
 
+/**
+ * Solver column name for an item in a slot. Named by the item's position, not
+ * its id: ids are user-facing and may hold characters the LP format reads as
+ * operators (e.g. "-"), or repeat.
+ */
+function itemVariableName(config, item, slot) {
+  return `item${config.solids.indexOf(item)}_${slot}`;
+}
+
 export function buildLinearModel(config) {
   const validationErrors = validateConfig(config);
   if (validationErrors.length) throw new Error(validationErrors.join(" "));
@@ -50,10 +59,10 @@ export function buildLinearModel(config) {
       vestVariables.push(makeVariable(`vest_${slot}`, "vest", slot));
       for (const item of solidItems) {
         const eventTime = sipTime + config.offsetMin;
-        if (eventTime < config.durationMin) solidVariables.push(makeVariable(`${item.id}_${slot}`, "solid", slot, item));
+        if (eventTime < config.durationMin) solidVariables.push(makeVariable(itemVariableName(config, item, slot), "solid", slot, item));
       }
       for (const item of saltItems) {
-        saltVariables.push(makeVariable(`${item.id}_${slot}`, "salt", slot, item));
+        saltVariables.push(makeVariable(itemVariableName(config, item, slot), "salt", slot, item));
       }
     }
   }
@@ -116,11 +125,11 @@ export function buildLinearModel(config) {
     }
   }
 
-  for (const item of config.solids) {
+  for (const [index, item] of config.solids.entries()) {
     const itemVariables = variables.filter((variable) => variable.item === item);
     if (itemVariables.length) {
       rows.push({
-        name: `stock_${item.id}`,
+        name: `stock_item${index}`,
         relation: "<=",
         rhs: item.stock,
         terms: itemVariables.map((variable) => [variable.name, item.portion]),

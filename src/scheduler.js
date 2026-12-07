@@ -66,9 +66,17 @@ export function validateConfig(config) {
   if (!Number.isFinite(config.durationMin) || config.durationMin <= 0) errors.push("Enter a split duration greater than zero.");
   if (!Number.isInteger(config.slotMin) || config.slotMin <= 0) errors.push("Sip cadence must be a positive whole number of minutes.");
   if (!Number.isFinite(config.offsetMin) || config.offsetMin <= 0 || config.offsetMin >= config.slotMin) errors.push("Solid offset must be greater than zero and less than the sip cadence.");
-  if (!Array.isArray(config.bottles) || config.bottles.length === 0 || config.bottles.some((bottle) => !Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0)) errors.push("Enter a positive volume for each bottle.");
-  if (!Number.isInteger(config.sipsPerBottle) || config.sipsPerBottle <= 0) errors.push("Sips per bottle must be a positive whole number.");
-  if (!Number.isFinite(config.carbsPerBottle) || config.carbsPerBottle < 0 || !Number.isFinite(config.sodiumPerBottle) || config.sodiumPerBottle < 0) errors.push("Bottle nutrients must be non-negative numbers.");
+  if (!Array.isArray(config.bottles) || config.bottles.length === 0) errors.push("Add at least one bottle.");
+  for (const [index, bottle] of (Array.isArray(config.bottles) ? config.bottles : []).entries()) {
+    const name = bottleLabel(bottle, index);
+    if (!bottle || typeof bottle !== "object") {
+      errors.push(`${name}: settings are missing.`);
+      continue;
+    }
+    if (!Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0) errors.push(`${name}: enter a positive volume.`);
+    if (!Number.isInteger(bottle.sips) || bottle.sips <= 0) errors.push(`${name}: sips must be a positive whole number.`);
+    if (!Number.isFinite(bottle.carbs) || bottle.carbs < 0 || !Number.isFinite(bottle.sodium) || bottle.sodium < 0) errors.push(`${name}: nutrients must be non-negative numbers.`);
+  }
   if (!Number.isFinite(config.vestVolumeMl) || config.vestVolumeMl < 0 || !Number.isFinite(config.vestSipMl) || config.vestSipMl <= 0) errors.push("Vest capacity must be non-negative and the reference sip size must be positive.");
   if (!Number.isFinite(config.solidGapMin) || config.solidGapMin < 0 || !Number.isFinite(config.rollingWindowMin) || config.rollingWindowMin <= 0) errors.push("Spacing must be non-negative and the rolling window must be positive.");
   if (!Array.isArray(config.targets) || config.targets.length === 0) errors.push("Add at least one hourly target.");
@@ -83,25 +91,32 @@ export function validateConfig(config) {
   return errors;
 }
 
+function bottleLabel(bottle, index) {
+  return typeof bottle?.label === "string" && bottle.label ? bottle.label : `Bottle ${index + 1}`;
+}
+
+/**
+ * One sip per slot, bottles drunk in list order. Each bottle spreads its own
+ * carbs, sodium and volume evenly over its own number of sips.
+ */
 export function getBottleEvents(config) {
   const events = [];
   const slotCount = Math.ceil(config.durationMin / config.slotMin);
-  const sipsPerBottle = config.sipsPerBottle;
-  for (let slot = 0; slot < slotCount; slot += 1) {
-    const bottleIndex = Math.floor(slot / sipsPerBottle);
-    if (bottleIndex >= config.bottles.length) break;
-    const bottle = config.bottles[bottleIndex];
-    events.push({
-      tMin: slot * config.slotMin,
-      itemId: "bottle",
-      label: `Bottle ${bottleIndex + 1}`,
-      kind: "sip",
-      qty: 1,
-      carbs: config.carbsPerBottle / sipsPerBottle,
-      sodium: config.sodiumPerBottle / sipsPerBottle,
-      fluid: bottle.volumeMl / sipsPerBottle,
-      bottleNumber: bottleIndex + 1,
-    });
+  let slot = 0;
+  for (const [index, bottle] of config.bottles.entries()) {
+    for (let sip = 0; sip < bottle.sips && slot < slotCount; sip += 1, slot += 1) {
+      events.push({
+        tMin: slot * config.slotMin,
+        itemId: "bottle",
+        label: `Bottle ${index + 1}`,
+        kind: "sip",
+        qty: 1,
+        carbs: bottle.carbs / bottle.sips,
+        sodium: bottle.sodium / bottle.sips,
+        fluid: bottle.volumeMl / bottle.sips,
+        bottleNumber: index + 1,
+      });
+    }
   }
   return events;
 }
@@ -200,7 +215,8 @@ export function buildGreedySchedule(config) {
   const inventory = Object.fromEntries(config.solids.map((item) => [item.id, item.stock]));
   const slotCount = Math.ceil(config.durationMin / config.slotMin);
   const solidSlots = [];
-  const primarySolid = config.solids.find((item) => item.greedy) || config.solids.find((item) => item.waterNeededMl > 0);
+  // The preview places one kind of solid: the first one packed that needs water.
+  const primarySolid = config.solids.find((item) => item.waterNeededMl > 0 && item.stock + 1e-9 >= item.portion);
   let error = 0;
   let lastSolidAt = -Infinity;
 

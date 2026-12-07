@@ -50,12 +50,12 @@ test("embedded planners restore independently, invalidate edits, and clean up", 
     assert.throws(() => first.getDocument(), /destroyed/);
     const config = {
       durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30,
-      bottles: [{ volumeMl: 710 }], carbsPerBottle: 105, sodiumPerBottle: 1200,
-      sipsPerBottle: 12, vestVolumeMl: 2000, vestSipMl: 30,
+      bottles: [{ volumeMl: 710, carbs: 105, sodium: 1200, sips: 12 }],
+      vestVolumeMl: 2000, vestSipMl: 30,
       concentrationCapPct: 12, rollingWindowMin: 60,
       targets: [{ startMin: 0, endMin: 60, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }],
       solids: [
-        { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30, greedy: true },
+        { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 },
         { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, waterNeededMl: 500, minGapMin: 30 },
         { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
       ],

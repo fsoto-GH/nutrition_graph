@@ -16,7 +16,19 @@ export interface NutritionSolid {
   portion: number;
   waterNeededMl: number;
   minGapMin: number;
-  greedy?: boolean;
+}
+
+/** One bottle. Bottles are drunk in list order, one sip per sip slot. */
+export interface NutritionBottle {
+  id?: string;
+  label?: string;
+  volumeMl: number;
+  /** Grams of carbohydrate in the whole bottle. */
+  carbs: number;
+  /** Milligrams of sodium in the whole bottle. */
+  sodium: number;
+  /** Whole number of sips the bottle is split into. */
+  sips: number;
 }
 
 export interface NutritionConfig {
@@ -24,10 +36,7 @@ export interface NutritionConfig {
   slotMin: number;
   offsetMin: number;
   solidGapMin: number;
-  bottles: { volumeMl: number }[];
-  carbsPerBottle: number;
-  sodiumPerBottle: number;
-  sipsPerBottle: number;
+  bottles: NutritionBottle[];
   vestVolumeMl: number;
   vestSipMl: number;
   concentrationCapPct: number;
@@ -49,7 +58,7 @@ export interface NutritionEvent {
 }
 
 export interface NutritionPlanDocument {
-  schemaVersion: 1;
+  schemaVersion: 2;
   solverVersion: string;
   config: NutritionConfig;
   events: NutritionEvent[];

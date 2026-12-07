@@ -1,6 +1,7 @@
 import { durationsDiffer, validateConfig } from "./scheduler.js";
 
-export const PLAN_SCHEMA_VERSION = 1;
+/** 2: each bottle carries its own carbs, sodium and sips. Version 1 documents are not read. */
+export const PLAN_SCHEMA_VERSION = 2;
 export const SOLVER_VERSION = "highs-js-1.16.0";
 
 export function validatePlanDocument(document) {

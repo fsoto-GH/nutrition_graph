@@ -115,15 +115,18 @@ function readConfig() {
     throw new Error("Bottle volumes must be positive numbers separated by commas.");
   }
   const targets = readTargetRows();
+  // The current form shares one mix across bottles; each bottle still carries its own values.
+  const bottleMix = {
+    carbs: numberValue("bottle-carbs", "Bottle carbs"),
+    sodium: numberValue("bottle-sodium", "Bottle sodium"),
+    sips: numberValue("bottle-sips", "Sips per bottle"),
+  };
   const config = {
     durationMin,
     slotMin: numberValue("slot", "Sip cadence"),
     offsetMin: numberValue("offset", "Solid offset"),
     solidGapMin: numberValue("solid-gap", "Minimum solid gap"),
-    bottles: bottleVolumes.map((volumeMl) => ({ volumeMl })),
-    carbsPerBottle: numberValue("bottle-carbs", "Bottle carbs"),
-    sodiumPerBottle: numberValue("bottle-sodium", "Bottle sodium"),
-    sipsPerBottle: numberValue("bottle-sips", "Sips per bottle"),
+    bottles: bottleVolumes.map((volumeMl) => ({ volumeMl, ...bottleMix })),
     vestVolumeMl: numberValue("vest-volume", "Vest capacity"),
     vestSipMl: numberValue("vest-sip", "Vest sip size"),
     concentrationCapPct: numberValue("concentration-cap", "Concentration cap"),
@@ -140,7 +143,6 @@ function readConfig() {
         portion: numberValue("gel-portion", "Gel portion"),
         waterNeededMl: waterNeededForCarbs(gelCarbs),
         minGapMin: numberValue("gel-gap", "Gel minimum gap"),
-        greedy: true,
       },
       {
         id: "chew",
@@ -498,7 +500,10 @@ function restoreConfig(config) {
   const gel = config.solids.find((item) => item.id === "gel");
   const chew = config.solids.find((item) => item.id === "chew");
   const salt = config.solids.find((item) => item.id === "salt");
-  if (!gel || !chew || !salt || config.solids.length !== 3) {
+  const [firstBottle] = config.bottles;
+  const sharedMix = config.bottles.every((bottle) => bottle.carbs === firstBottle.carbs
+    && bottle.sodium === firstBottle.sodium && bottle.sips === firstBottle.sips);
+  if (!gel || !chew || !salt || config.solids.length !== 3 || !sharedMix) {
     throw new Error("This planner cannot edit the saved inventory.");
   }
   const values = {
@@ -507,9 +512,9 @@ function restoreConfig(config) {
     offset: config.offsetMin,
     "solid-gap": config.solidGapMin,
     "bottle-volumes": config.bottles.map((bottle) => bottle.volumeMl).join(", "),
-    "bottle-carbs": config.carbsPerBottle,
-    "bottle-sodium": config.sodiumPerBottle,
-    "bottle-sips": config.sipsPerBottle,
+    "bottle-carbs": firstBottle.carbs,
+    "bottle-sodium": firstBottle.sodium,
+    "bottle-sips": firstBottle.sips,
     "vest-volume": config.vestVolumeMl,
     "vest-sip": config.vestSipMl,
     "concentration-cap": config.concentrationCapPct,

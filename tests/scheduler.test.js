@@ -17,6 +17,10 @@ import {
 import { buildLinearModel, optimizeSchedule } from "../src/optimizer.js";
 import { createPlanDocument, isPlanStale, validatePlanDocument } from "../src/document.js";
 
+function bottle(volumeMl, carbs = 105, sodium = 1200, sips = 12) {
+  return { volumeMl, carbs, sodium, sips };
+}
+
 function makeConfig(overrides = {}) {
   const durationMin = overrides.durationMin ?? 360;
   return {
@@ -24,17 +28,14 @@ function makeConfig(overrides = {}) {
     slotMin: 10,
     offsetMin: 5,
     solidGapMin: 30,
-    bottles: [{ volumeMl: 710 }, { volumeMl: 621 }, { volumeMl: 621 }],
-    carbsPerBottle: 105,
-    sodiumPerBottle: 1200,
-    sipsPerBottle: 12,
+    bottles: [bottle(710), bottle(621), bottle(621)],
     vestVolumeMl: 2000,
     vestSipMl: 30,
     concentrationCapPct: 12,
     rollingWindowMin: 60,
     targets: createDefaultTargets(durationMin),
     solids: [
-      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 0.5, waterNeededMl: 375, minGapMin: 30, greedy: true },
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 0.5, waterNeededMl: 375, minGapMin: 30 },
       { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, waterNeededMl: 500, minGapMin: 30 },
       { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
     ],
@@ -48,7 +49,7 @@ test("optimized plans round-trip as versioned documents without sharing mutable 
   const document = createPlanDocument(config, result);
   const restored = validatePlanDocument(JSON.parse(JSON.stringify(document)));
 
-  assert.equal(restored.schemaVersion, 1);
+  assert.equal(restored.schemaVersion, 2);
   assert.equal(restored.solverVersion, "highs-js-1.16.0");
   assert.deepEqual(restored.events, result.events);
   config.solids[0].stock = 0;
@@ -60,7 +61,7 @@ test("saved plans reject unsupported versions, malformed events, and infeasible 
   const result = { status: "feasible", events: [], solveMs: 1 };
   const document = createPlanDocument(config, result);
 
-  assert.throws(() => validatePlanDocument({ ...document, schemaVersion: 2 }), /version/);
+  assert.throws(() => validatePlanDocument({ ...document, schemaVersion: 1 }), /Unsupported nutrition plan version/);
   assert.throws(() => validatePlanDocument({
     ...document,
     events: [{ kind: "solid", tMin: -1 }],
@@ -89,10 +90,7 @@ test("solid water guidance scales with the entered carbohydrate amount", () => {
 test("rolling concentration is rechecked when older events leave the window", () => {
   const config = makeConfig({
     durationMin: 120,
-    bottles: [{ volumeMl: 1000 }],
-    carbsPerBottle: 0,
-    sodiumPerBottle: 0,
-    sipsPerBottle: 1,
+    bottles: [bottle(1000, 0, 0, 1)],
   });
   const model = buildLinearModel(config);
   const expirationCheck = model.rows.find((row) => row.time === 60);
@@ -119,17 +117,14 @@ test("zero-gap plans still limit each slot to one solid cue", () => {
 
   assert.equal(slotConstraint.relation, "<=");
   assert.equal(slotConstraint.rhs, 1);
-  assert.deepEqual(slotConstraint.terms.map(([name]) => name), ["gel_0", "chew_0"]);
+  assert.deepEqual(slotConstraint.terms.map(([name]) => name), ["item0_0", "item1_0"]);
 });
 
 test("positive-gap plans cannot stack portions when a slot is the only solid variable", async () => {
   const config = makeConfig({
     durationMin: 15,
     solidGapMin: 30,
-    bottles: [{ volumeMl: 710 }],
-    carbsPerBottle: 0,
-    sodiumPerBottle: 0,
-    sipsPerBottle: 1,
+    bottles: [bottle(710, 0, 0, 1)],
     targets: createDefaultTargets(15, { carbsGph: 360, sodiumMgph: 0, fluidMlph: 4000 }),
     solids: [
       { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 },
@@ -140,7 +135,7 @@ test("positive-gap plans cannot stack portions when a slot is the only solid var
   const highs = await loadHighs();
   const result = optimizeSchedule(config, highs);
 
-  assert.deepEqual(slotConstraint.terms, [["gel_0", 1]]);
+  assert.deepEqual(slotConstraint.terms, [["item0_0", 1]]);
   assert.equal(result.status, "feasible", result.reason);
   assert.equal(result.events.filter((event) => event.itemId === "gel").reduce((sum, event) => sum + event.qty, 0), 1);
 });
@@ -173,7 +168,7 @@ test("T1 greedy preview and MILP match the reference schedule", async () => {
 test("T2 whole gels stay indivisible and optimizer chooses two or three", async () => {
   const config = makeConfig({
     solids: [
-      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30, greedy: true },
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 },
       { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 0, portion: 1, waterNeededMl: 500, minGapMin: 30 },
       { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
     ],
@@ -194,7 +189,7 @@ test("T3 chew placement receives enough vest water within its coupling window", 
     targets,
     solids: [
       { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 0, portion: 0.5, waterNeededMl: 375, minGapMin: 30 },
-      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 1, waterNeededMl: 500, minGapMin: 30, greedy: true },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 1, waterNeededMl: 500, minGapMin: 30 },
       { id: "salt", label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 0, portion: 1, waterNeededMl: 0, minGapMin: 0 },
     ],
   });
@@ -295,4 +290,63 @@ test("greedy never strands a solid without water, whatever the split duration", 
     const result = buildGreedySchedule(makeConfig({ durationMin }));
     assert.doesNotMatch(result.reason ?? "", /cannot fit within/, `duration ${durationMin} min`);
   }
+});
+
+test("each bottle spreads its own mix over its own sips, in list order", () => {
+  const config = makeConfig({
+    durationMin: 120,
+    bottles: [bottle(500, 60, 600, 4), bottle(300, 30, 300, 10)],
+  });
+  const sips = getBottleEvents(config);
+
+  // 12 sip slots: four from the first bottle, then the second until the split ends.
+  assert.equal(sips.length, 12);
+  assert.deepEqual(sips.slice(3, 5).map((sip) => [sip.tMin, sip.bottleNumber, sip.label]), [[30, 1, "Bottle 1"], [40, 2, "Bottle 2"]]);
+  assert.deepEqual([sips[0].carbs, sips[0].sodium, sips[0].fluid], [15, 150, 125]);
+  assert.deepEqual([sips[4].carbs, sips[4].sodium, sips[4].fluid], [3, 30, 30]);
+  assert.equal(diagnoseTargets(config).capacity.bottleCarbs, 60 + 8 * 3);
+
+  const reordered = getBottleEvents({ ...config, bottles: [...config.bottles].reverse() });
+  assert.deepEqual([reordered[0].carbs, reordered[0].fluid], [3, 30]);
+  assert.equal(reordered.filter((sip) => sip.bottleNumber === 1).length, 10);
+});
+
+test("bottle validation names the bottle at fault", () => {
+  const errors = validateConfig(makeConfig({ bottles: [bottle(710), bottle(621, 105, 1200, 0), bottle(0, -1)] }));
+  assert.ok(errors.includes("Bottle 2: sips must be a positive whole number."), errors.join(" | "));
+  assert.ok(errors.includes("Bottle 3: enter a positive volume."), errors.join(" | "));
+  assert.ok(errors.includes("Bottle 3: nutrients must be non-negative numbers."), errors.join(" | "));
+  assert.ok(validateConfig(makeConfig({ bottles: [] })).includes("Add at least one bottle."));
+});
+
+test("greedy preview uses the first packed solid that needs water", () => {
+  const config = makeConfig({
+    solids: [
+      { id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 0, portion: 1, waterNeededMl: 375, minGapMin: 30 },
+      { id: "chew", label: "Chew", type: "solid", carbs: 60, sodium: 0, stock: 2, portion: 0.5, waterNeededMl: 500, minGapMin: 30 },
+    ],
+  });
+  const solids = buildGreedySchedule(config).events.filter((event) => event.kind === "solid");
+  assert.ok(solids.length > 0);
+  assert.ok(solids.every((event) => event.itemId === "chew"));
+});
+
+test("look-alike gels with different sodium are scheduled as separate items", async () => {
+  const config = makeConfig({
+    targets: createDefaultTargets(360, { carbsGph: 70, sodiumMgph: 700, fluidMlph: 658.7 }),
+    solids: [
+      { id: "gel-1", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 2, portion: 1, waterNeededMl: 375, minGapMin: 30 },
+      { id: "gel-2", label: "Salted gel", type: "solid", carbs: 45, sodium: 200, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 },
+    ],
+  });
+  const result = optimizeSchedule(config, await loadHighs());
+  assert.equal(result.status, "feasible", result.reason);
+  const solids = result.events.filter((event) => event.kind === "solid");
+  assert.ok(solids.length > 0);
+  for (const event of solids) {
+    const item = config.solids.find((solid) => solid.id === event.itemId);
+    assert.ok(item, `unknown item ${event.itemId}`);
+    assert.equal(event.sodium, item.sodium * item.portion);
+  }
+  assert.ok(solids.some((event) => event.itemId === "gel-2"), "the salted gel helps with the sodium target");
 });
