@@ -202,6 +202,145 @@ function num(value) {
   return Number.isFinite(value) ? value : 0;
 }
 
+/* ---------- saved items ---------- */
+
+/**
+ * Saved items are single units the rider reuses across plans: what an item
+ * is, not how many are packed. Kinds: "bottle", "solid", "salt". The vest is
+ * not saved: there is only ever one.
+ */
+const SAVED_FIELDS = {
+  bottle: ["volumeMl", "carbs", "sodium", "sips"],
+  solid: ["label", "carbs", "sodium", "portion", "minGapMin"],
+  salt: ["label", "sodium", "minGapMin"],
+};
+const SAVED_GROUP = { bottle: "bottles", solid: "solids", salt: "extras" };
+
+/** The saved-item kind of a packed item, or null for the vest. */
+export function savedKind(state, id) {
+  const place = locate(state, id);
+  if (!place || place.vest) return null;
+  return place.key === "bottles" ? "bottle" : place.key === "salts" ? "salt" : "solid";
+}
+
+/** A packed item's identity as a saved item (no id, no stock), or null for the vest. */
+export function savedValues(state, id) {
+  const kind = savedKind(state, id);
+  if (!kind) return null;
+  const item = findItem(state, id);
+  const values = { kind };
+  for (const field of SAVED_FIELDS[kind]) values[field] = field === "label" ? String(item.label ?? "").trim() : item[field];
+  return values;
+}
+
+/** Why `values` cannot be saved, or null when it can. */
+export function savedItemProblem(values) {
+  const fields = SAVED_FIELDS[values?.kind];
+  if (!fields) return "Unknown saved item.";
+  const nonNegative = (field) => Number.isFinite(values[field]) && values[field] >= 0;
+  if (fields.includes("label") && !(typeof values.label === "string" && values.label.trim())) return "Give it a name first.";
+  if (values.kind === "bottle") {
+    if (!(Number.isFinite(values.volumeMl) && values.volumeMl > 0)) return "Enter a positive volume first.";
+    if (!(Number.isInteger(values.sips) && values.sips >= 1)) return "Sips must be a positive whole number.";
+  }
+  if (values.kind === "solid" && ![1, 0.5].includes(values.portion)) return "Portion must be whole or half.";
+  for (const field of ["carbs", "sodium", "minGapMin"]) {
+    if (fields.includes(field) && !nonNegative(field)) return "Carbs, sodium and gap must be zero or more.";
+  }
+  return null;
+}
+
+const sameName = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+
+function sameValues(a, b) {
+  if (a.kind !== b.kind) return false;
+  return SAVED_FIELDS[a.kind].every((field) => (field === "label" ? sameName(a.label, b.label) : a[field] === b[field]));
+}
+
+/** The saved item with exactly these values, if any. */
+export function findSaved(saved, values) {
+  return values ? saved.find((item) => sameValues(item, values)) ?? null : null;
+}
+
+function nextSavedId(saved) {
+  const used = new Set(saved.map((item) => item.id));
+  let n = 1;
+  while (used.has(`saved-${n}`)) n += 1;
+  return `saved-${n}`;
+}
+
+/**
+ * Valid saved items from untrusted input (storage or a host), with unique ids.
+ * Entries that are not valid are dropped.
+ */
+export function normalizeSavedItems(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const entry of list) {
+    const fields = SAVED_FIELDS[entry?.kind];
+    if (!fields) continue;
+    const values = { kind: entry.kind };
+    for (const field of fields) values[field] = field === "label" ? String(entry.label ?? "").trim() : entry[field];
+    if (savedItemProblem(values) || findSaved(out, values)) continue;
+    const id = typeof entry.id === "string" && entry.id && !out.some((item) => item.id === entry.id) ? entry.id : nextSavedId(out);
+    out.push({ id, ...values });
+  }
+  return out;
+}
+
+/**
+ * Save the packed item `id`. Returns `{ items, item, existing, renamedFrom }`
+ * with a new list, or `{ error }`. Identical values reuse the saved item. A
+ * name already saved with other values gets a number ("Gel 2"), and the
+ * packed item is renamed to match so the two stay told apart.
+ */
+export function saveItem(saved, state, id) {
+  const values = savedValues(state, id);
+  if (!values) return { error: "This item can't be saved." };
+  const problem = savedItemProblem(values);
+  if (problem) return { error: problem };
+  const match = findSaved(saved, values);
+  if (match) return { items: saved, item: match, existing: true };
+  let renamedFrom = null;
+  if ("label" in values && saved.some((item) => item.kind === values.kind && sameName(item.label, values.label))) {
+    renamedFrom = values.label;
+    let n = 2;
+    while (saved.some((item) => item.kind === values.kind && sameName(item.label, `${renamedFrom} ${n}`))) n += 1;
+    values.label = `${renamedFrom} ${n}`;
+    findItem(state, id).label = values.label;
+  }
+  const item = { id: nextSavedId(saved), ...values };
+  return { items: [...saved, item], item, existing: false, renamedFrom };
+}
+
+export function unsaveItem(saved, savedId) {
+  return saved.filter((item) => item.id !== savedId);
+}
+
+/** Pack one of a saved item; returns the new packed item's id. */
+export function addSaved(state, savedItem) {
+  if (savedItem.kind === "bottle") {
+    const item = { id: nextId(state, "bottle"), volumeMl: savedItem.volumeMl, carbs: savedItem.carbs, sodium: savedItem.sodium, sips: savedItem.sips };
+    state.bottles.push(item);
+    return item.id;
+  }
+  if (savedItem.kind === "salt") {
+    const item = { id: nextId(state, "sodium"), label: savedItem.label, type: "salt", carbs: 0, sodium: savedItem.sodium, stock: 1, portion: 1, minGapMin: savedItem.minGapMin };
+    state.salts.push(item);
+    return item.id;
+  }
+  const item = { id: nextId(state, "solid"), label: savedItem.label, type: "solid", carbs: savedItem.carbs, sodium: savedItem.sodium, stock: 1, portion: savedItem.portion, minGapMin: savedItem.minGapMin };
+  state.solids.push(item);
+  return item.id;
+}
+
+/** "Bottle · 21 fl oz · 105 g · 1,200 mg", "Gel · 45 g · 0 mg", "Salt tab · 250 mg". */
+export function savedLabel(item, units = "ml") {
+  if (item.kind === "bottle") return `Bottle · ${formatVolume(item.volumeMl, units)} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg`;
+  if (item.kind === "salt") return `${item.label} · ${formatAmount(item.sodium)} mg`;
+  return `${item.label} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg${item.portion === 0.5 ? " · half" : ""}`;
+}
+
 /* ---------- rendering ---------- */
 
 export function escapeHtml(value) {
@@ -283,19 +422,30 @@ function editor(state, id, units) {
   return `<div class="pack-editor"><div class="pack-fields">${fields}</div><button type="button" class="text-button" data-action="done" data-id="${eid}">Done</button></div>`;
 }
 
-function row(state, id, units, { ordered = false } = {}) {
+function saveButton(state, id, name, saved) {
+  const isSaved = Boolean(findSaved(saved, savedValues(state, id)));
+  return `<button type="button" class="pack-icon pack-save${isSaved ? " is-saved" : ""}" data-action="save" data-id="${escapeHtml(id)}" aria-pressed="${isSaved}" aria-label="${isSaved ? "Remove" : "Save"} ${name} ${isSaved ? "from saved items" : "for later"}" title="${isSaved ? "Saved: click to forget" : "Save for later"}">${isSaved ? "★" : "☆"}</button>`;
+}
+
+/** Refresh a row's star after its values change. */
+export function saveButtonState(state, id, saved) {
+  return Boolean(findSaved(saved, savedValues(state, id)));
+}
+
+function row(state, id, units, ctx, { ordered = false } = {}) {
   const eid = escapeHtml(id);
   const name = escapeHtml(itemName(state, id));
   const editing = state.editing === id;
   const handle = ordered
     ? `<button type="button" class="pack-handle" data-action="drag" data-id="${eid}" aria-label="Reorder ${name}. Use the up and down arrow keys, or drag.">⠿</button>`
     : "";
+  const save = ctx.canSave && id !== "vest" ? saveButton(state, id, name, ctx.saved) : "";
   const duplicate = id !== "vest"
     ? `<button type="button" class="pack-icon" data-action="duplicate" data-id="${eid}" aria-label="Duplicate ${name}" title="Duplicate">⧉</button>`
     : "";
   return `<li class="pack-row${ordered ? " pack-row-ordered" : ""}${editing ? " is-editing" : ""}" data-id="${eid}">
     <div class="pack-line">${handle}<strong class="pack-name" data-name>${name}</strong><span class="pack-detail" data-summary>${escapeHtml(itemSummary(state, id, units))}</span>
-      <span class="pack-actions">${duplicate}<button type="button" class="pack-icon" data-action="${editing ? "done" : "edit"}" data-id="${eid}" aria-label="${editing ? "Finish editing" : "Edit"} ${name}" aria-expanded="${editing}" title="Edit">✎</button><button type="button" class="pack-icon" data-action="remove" data-id="${eid}" aria-label="Remove ${name}" title="Remove">✕</button></span>
+      <span class="pack-actions">${save}${duplicate}<button type="button" class="pack-icon" data-action="${editing ? "done" : "edit"}" data-id="${eid}" aria-label="${editing ? "Finish editing" : "Edit"} ${name}" aria-expanded="${editing}" title="Edit">✎</button><button type="button" class="pack-icon" data-action="remove" data-id="${eid}" aria-label="Remove ${name}" title="Remove">✕</button></span>
     </div>${editing ? editor(state, id, units) : ""}</li>`;
 }
 
@@ -310,6 +460,14 @@ function presetOptions(group, state) {
     .join("");
 }
 
+/** A group's picker options: saved items first (value "saved:<id>"), then presets. */
+function groupOptions(group, state, ctx, units) {
+  const saved = ctx.saved.filter((item) => SAVED_GROUP[item.kind] === group);
+  if (!saved.length) return presetOptions(group, state);
+  const savedOptions = saved.map((item) => `<option value="saved:${escapeHtml(item.id)}">${escapeHtml(savedLabel(item, units))}</option>`).join("");
+  return `<optgroup label="Saved">${savedOptions}</optgroup><optgroup label="New">${presetOptions(group, state)}</optgroup>`;
+}
+
 function groupTotal(state, key, units) {
   const totals = packedTotals({ ...emptyInventory(), [key === "extras" ? "salts" : key]: state[key === "extras" ? "salts" : key], vest: key === "extras" ? state.vest : null });
   if (key === "bottles") return formatVolume(totals.fluidMl, units);
@@ -317,11 +475,11 @@ function groupTotal(state, key, units) {
   return [state.vest ? formatVolume(totals.fluidMl, units) : "", totals.sodium ? `${formatAmount(totals.sodium)} mg` : ""].filter(Boolean).join(" · ");
 }
 
-function groupHtml(state, group, units) {
+function groupHtml(state, group, units, ctx) {
   const ids = group.key === "bottles" ? state.bottles.map((b) => b.id)
     : group.key === "solids" ? state.solids.map((s) => s.id)
       : [...(state.vest ? ["vest"] : []), ...state.salts.map((s) => s.id)];
-  const rows = ids.map((id) => row(state, id, units, { ordered: group.key === "bottles" })).join("");
+  const rows = ids.map((id) => row(state, id, units, ctx, { ordered: group.key === "bottles" })).join("");
   const list = ids.length
     ? `<${group.key === "bottles" ? "ol" : "ul"} class="pack-list" data-list="${group.key}">${rows}</${group.key === "bottles" ? "ol" : "ul"}>`
     : `<p class="pack-empty">Nothing here yet.</p>`;
@@ -329,7 +487,7 @@ function groupHtml(state, group, units) {
   return `<section class="pack-group pack-group-${group.key}" aria-label="${group.title}">
     <header class="pack-group-head"><div><h3>${escapeHtml(group.title)}</h3><p>${escapeHtml(group.note)}</p></div><span class="pack-group-total">${groupTotal(state, group.key, units)}</span></header>
     ${list}
-    ${picker(`add-${group.key}`, pickerLabels[group.key], presetOptions(group.key, state))}
+    ${picker(`add-${group.key}`, pickerLabels[group.key], groupOptions(group.key, state, ctx, units))}
   </section>`;
 }
 
@@ -354,16 +512,28 @@ export function renderTotals(state, needed, units = "ml") {
     <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${advice}`;
 }
 
-/** The whole of section 02's item area. */
-export function renderInventory(state, needed, units = "ml") {
+/**
+ * The whole of section 02's item area. `ctx`: `saved` items, `canSave` (show
+ * the ☆ buttons), `lastSetup` (offer "Load last setup"), and a `notice`.
+ */
+export function renderInventory(state, needed, units = "ml", ctx = {}) {
+  const context = { saved: [], canSave: false, lastSetup: false, notice: "", ...ctx };
+  const notice = context.notice ? `<p class="pack-notice-bar" role="status">${escapeHtml(context.notice)}</p>` : "";
   if (isEmpty(state)) {
     const options = GROUPS.map((group) => `<optgroup label="${escapeHtml(group.title)}">${presetOptions(group.key, state)}</optgroup>`).join("");
-    return `<div class="pack-empty-state">
+    const last = context.lastSetup
+      ? `<button type="button" class="button button-secondary pack-last" data-action="load-last">Load last setup</button>`
+      : "";
+    const tiles = context.saved.length
+      ? `<div class="pack-saved"><h4>Saved items</h4><div class="pack-tiles">${context.saved.map((item) => `<button type="button" class="pack-tile" data-action="add-saved" data-saved-id="${escapeHtml(item.id)}">+ ${escapeHtml(savedLabel(item, units))}</button>`).join("")}</div></div>`
+      : "";
+    return `${notice}<div class="pack-empty-state">
       <h3>Nothing packed yet</h3>
       <p>Add what you'll carry. Each preset starts with typical values you can edit.</p>
+      ${last}${tiles}
       ${picker("add-any", "Item to add", options)}
     </div>`;
   }
-  return `<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed, units)}</div>
-    ${GROUPS.map((group) => groupHtml(state, group, units)).join("")}`;
+  return `${notice}<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed, units)}</div>
+    ${GROUPS.map((group) => groupHtml(state, group, units, context)).join("")}`;
 }

@@ -31,6 +31,15 @@ export interface NutritionBottle {
   sips: number;
 }
 
+/**
+ * A single item the rider saved for reuse: what it is, not how many are
+ * packed (it is added with a stock of 1). The vest is never saved.
+ */
+export type NutritionSavedItem =
+  | { id: string; kind: "bottle"; volumeMl: number; carbs: number; sodium: number; sips: number }
+  | { id: string; kind: "solid"; label: string; carbs: number; sodium: number; portion: 1 | 0.5; minGapMin: number }
+  | { id: string; kind: "salt"; label: string; sodium: number; minGapMin: number };
+
 export interface NutritionConfig {
   durationMin: number;
   slotMin: number;
@@ -92,6 +101,15 @@ export interface PlannerOptions {
    */
   units?: "ml" | "floz";
   onUnitsChange?: (units: "ml" | "floz") => void;
+  /**
+   * Items saved with ☆ in section 02, offered in its add lists. Invalid or
+   * duplicate entries are dropped. Standalone planners default to their own
+   * localStorage list and also remember the last packed setup ("Load last
+   * setup"); embedded ones show ☆ only when `onSavedItemsChange` is given,
+   * and the host stores the list.
+   */
+  savedItems?: NutritionSavedItem[];
+  onSavedItemsChange?: (items: NutritionSavedItem[]) => void;
   onChange?: () => void;
   onResult?: (result: { status: "feasible" | "infeasible" | "error"; reason?: string }) => void;
 }

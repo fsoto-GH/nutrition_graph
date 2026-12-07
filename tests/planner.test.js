@@ -294,3 +294,89 @@ test("one units switch converts every volume without changing the plan", async (
     }
   }
 });
+
+test("saved items and the last setup carry over between plans", async () => {
+  const window = new Window({ url: "http://localhost:5173/" });
+  const previous = {};
+  for (const key of ["window", "document", "HTMLElement", "DOMParser", "AbortController", "Event"]) {
+    previous[key] = globalThis[key];
+    globalThis[key] = window[key];
+  }
+  const server = await createServer({ configFile: false, server: { middlewareMode: true } });
+  try {
+    const { mountPlanner } = await server.ssrLoadModule("/src/planner.js");
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    let planner = mountPlanner(host);
+    const root = host.shadowRoot;
+    const inventory = () => root.getElementById("inventory");
+    const click = (selector) => inventory().querySelector(selector).click();
+    const add = (pickerId, value) => {
+      inventory().querySelector(`#${pickerId}`).value = value;
+      click(`[data-action="add"][data-picker="${pickerId}"]`);
+    };
+    const type = (id, field, value) => {
+      const input = inventory().querySelector(`[data-id="${id}"][data-field="${field}"]`);
+      input.value = value;
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    };
+    const star = (id) => inventory().querySelector(`[data-action="save"][data-id="${id}"]`);
+
+    assert.doesNotMatch(inventory().textContent, /Load last setup|Saved items/);
+    add("add-any", "gel");
+    type("solid-1", "sodium", "100");
+    type("solid-1", "stock", "4");
+    assert.equal(star("solid-1").textContent, "☆");
+    star("solid-1").click();
+    assert.equal(star("solid-1").textContent, "★");
+    assert.match(inventory().textContent, /Saved Gel/);
+    const stored = JSON.parse(window.localStorage.getItem("fuel-planner-saved-items"));
+    assert.deepEqual(stored, [{ id: "saved-1", kind: "solid", label: "Gel", carbs: 45, sodium: 100, portion: 1, minGapMin: 0 }]);
+
+    // Editing a saved row's values empties its star; saving the other values clashes on the name.
+    type("solid-1", "sodium", "0");
+    assert.equal(star("solid-1").textContent, "☆");
+    star("solid-1").click();
+    assert.match(inventory().textContent, /Saved as “Gel 2”/);
+    assert.equal(inventory().querySelector('[data-id="solid-1"] [data-name]').textContent, "Gel 2");
+    add("add-solids", "saved:saved-1");
+    assert.equal(inventory().querySelectorAll('[data-list="solids"] .pack-row').length, 2);
+    assert.match(inventory().querySelector('[data-id="solid-2"] [data-summary]').textContent, /^×1 · 45 g · 100 mg/);
+    star("solid-2").click();
+    assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "★ forgets the saved item");
+    planner.destroy();
+
+    // A fresh standalone planner starts empty but offers the last setup and the saved items.
+    planner = mountPlanner(host);
+    assert.match(inventory().textContent, /Nothing packed yet/);
+    assert.match(inventory().querySelector(".pack-saved").textContent, /Gel 2 · 45 g · 0 mg/);
+    click('[data-action="load-last"]');
+    assert.deepEqual(
+      [...inventory().querySelectorAll('[data-list="solids"] [data-summary]')].map((node) => node.textContent),
+      ["×4 · 45 g · 0 mg · whole", "×1 · 45 g · 100 mg · whole"],
+    );
+    planner.destroy();
+
+    // Embedded: the host owns the list; no ☆ without a callback, and no last setup.
+    assert.throws(() => mountPlanner(host, { embedded: true, savedItems: "x" }), /savedItems must be an array/);
+    planner = mountPlanner(host, { embedded: true, savedItems: [{ kind: "salt", label: "Tab", sodium: 300, minGapMin: 0 }] });
+    assert.doesNotMatch(inventory().textContent, /Load last setup/);
+    inventory().querySelector('[data-action="add-saved"]').click();
+    assert.equal(star("sodium-1"), null);
+    planner.destroy();
+    const reported = [];
+    planner = mountPlanner(host, { embedded: true, savedItems: [], onSavedItemsChange: (items) => reported.push(items) });
+    add("add-any", "bottle");
+    star("bottle-1").click();
+    assert.deepEqual(reported, [[{ id: "saved-1", kind: "bottle", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }]]);
+    assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "embedded planners leave storage alone");
+    planner.destroy();
+  } finally {
+    await server.close();
+    window.happyDOM.abort();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});

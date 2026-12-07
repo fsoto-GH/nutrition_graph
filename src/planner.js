@@ -15,6 +15,7 @@ import {
 } from "./scheduler.js";
 import {
   addPreset,
+  addSaved,
   applySodiumSuggestion,
   duplicateItem,
   emptyInventory,
@@ -26,10 +27,16 @@ import {
   itemSummary,
   moveBottle,
   neededTotals,
+  normalizeSavedItems,
   removeItem,
   renderInventory,
   renderTotals,
+  saveButtonState,
+  saveItem,
+  savedValues,
+  findSaved,
   setField,
+  unsaveItem,
   waterNote,
 } from "./inventory.js";
 import { optimizeSchedule } from "./optimizer.js";
@@ -101,11 +108,39 @@ let units = normalizeUnits(options.units ?? (options.embedded ? null : storedUni
 /** Redraws the results section in the current units, or null when nothing is shown. */
 let showResults = null;
 
+const SAVED_ITEMS_STORAGE_KEY = "fuel-planner-saved-items";
+const LAST_SETUP_STORAGE_KEY = "fuel-planner-last-setup";
+/**
+ * Saved single items. Standalone planners keep them in localStorage; embedded
+ * ones get them from the host and report changes through onSavedItemsChange.
+ */
+let savedItems = normalizeSavedItems(options.savedItems ?? (options.embedded ? [] : storedJson(SAVED_ITEMS_STORAGE_KEY)));
+const canSaveItems = !options.embedded || typeof options.onSavedItemsChange === "function";
+/** One-line message shown at the top of section 02 until the next change there. */
+let inventoryNotice = "";
+
 function storedUnits() {
   try {
     return window.localStorage.getItem(UNITS_STORAGE_KEY);
   } catch {
     return null;
+  }
+}
+
+function storedJson(key) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeJson(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage may be unavailable (private mode, sandboxed frames); the change still applies now.
   }
 }
 
@@ -387,7 +422,12 @@ function neededNow() {
 
 /** Redraw section 02 and put focus back on the element that matches `focusSelector`. */
 function renderInventoryArea(focusSelector = null) {
-  byId("inventory").innerHTML = renderInventory(inventory, neededNow(), units);
+  byId("inventory").innerHTML = renderInventory(inventory, neededNow(), units, {
+    saved: savedItems,
+    canSave: canSaveItems,
+    lastSetup: Boolean(lastSetup()),
+    notice: inventoryNotice,
+  });
   if (focusSelector) byId("inventory").querySelector(focusSelector)?.focus();
 }
 
@@ -398,8 +438,41 @@ function updateTotals() {
 
 /** After a structural change (add, remove, reorder): redraw, then invalidate any saved result. */
 function inventoryChanged(focusSelector) {
+  rememberSetup();
   renderInventoryArea(focusSelector);
   markChanged();
+}
+
+/** The last non-empty setup a standalone planner packed, as config fields, or null. */
+function lastSetup() {
+  if (options.embedded) return null;
+  const stored = storedJson(LAST_SETUP_STORAGE_KEY);
+  if (!stored || !Array.isArray(stored.bottles) || !Array.isArray(stored.solids)) return null;
+  try {
+    return isEmpty(inventoryFromConfig(stored)) ? null : stored;
+  } catch {
+    return null;
+  }
+}
+
+/** Standalone only: keep what's packed so "Load last setup" can bring it back. Empty setups aren't kept. */
+function rememberSetup() {
+  if (options.embedded || isEmpty(inventory)) return;
+  storeJson(LAST_SETUP_STORAGE_KEY, inventoryConfig(inventory));
+}
+
+function setSavedItems(next) {
+  savedItems = next;
+  if (!options.embedded) storeJson(SAVED_ITEMS_STORAGE_KEY, savedItems);
+  options.onSavedItemsChange?.(JSON.parse(JSON.stringify(savedItems)));
+}
+
+function packItem(value) {
+  if (value.startsWith("saved:")) {
+    const item = savedItems.find((entry) => entry.id === value.slice("saved:".length));
+    return item ? addSaved(inventory, item) : null;
+  }
+  return addPreset(inventory, value);
 }
 
 const cssId = (id) => id.replace(/["\\]/g, "\\$&");
@@ -408,12 +481,41 @@ byId("inventory").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button || button.dataset.action === "drag") return;
   const { action, id } = button.dataset;
-  if (action === "add") {
-    const preset = byId("inventory").querySelector(`#${button.dataset.picker}`)?.value;
-    if (!preset) return;
-    const newId = addPreset(inventory, preset);
+  inventoryNotice = "";
+  if (action === "add" || action === "add-saved") {
+    const value = action === "add-saved"
+      ? `saved:${button.dataset.savedId}`
+      : byId("inventory").querySelector(`#${button.dataset.picker}`)?.value;
+    const newId = value ? packItem(value) : null;
+    if (!newId) return;
     inventory.editing = newId;
     inventoryChanged(`[data-id="${cssId(newId)}"][data-field]`);
+  } else if (action === "load-last") {
+    const stored = lastSetup();
+    if (!stored) return;
+    inventory = inventoryFromConfig(stored);
+    inventoryChanged(".pack-group button, .pack-group select");
+  } else if (action === "save") {
+    const match = findSaved(savedItems, savedValues(inventory, id));
+    if (match) {
+      setSavedItems(unsaveItem(savedItems, match.id));
+      inventoryNotice = `Removed ${itemName(inventory, id)} from saved items.`;
+    } else {
+      const result = saveItem(savedItems, inventory, id);
+      if (result.error) {
+        inventoryNotice = `Can't save ${itemName(inventory, id)}: ${result.error}`;
+      } else {
+        setSavedItems(result.items);
+        inventoryNotice = result.renamedFrom
+          ? `Saved as “${result.item.label}”: a saved item is already called “${result.renamedFrom}” with other values.`
+          : `Saved ${itemName(inventory, id)}. It's now in the add list.`;
+        if (result.renamedFrom) {
+          rememberSetup();
+          markChanged();
+        }
+      }
+    }
+    renderInventoryArea(`button[data-action="save"][data-id="${cssId(id)}"]`);
   } else if (action === "edit") {
     inventory.editing = id;
     renderInventoryArea(`[data-id="${cssId(id)}"][data-field]`);
@@ -445,7 +547,17 @@ byId("inventory").addEventListener("input", (event) => {
     const water = row.querySelector("[data-water]");
     const item = findItem(inventory, id);
     if (water && item) water.textContent = waterNote(item.carbs, units);
+    const star = row.querySelector('[data-action="save"]');
+    if (star) {
+      const isSaved = saveButtonState(inventory, id, savedItems);
+      star.textContent = isSaved ? "★" : "☆";
+      star.classList.toggle("is-saved", isSaved);
+      star.setAttribute("aria-pressed", String(isSaved));
+      star.setAttribute("aria-label", `${isSaved ? "Remove" : "Save"} ${itemName(inventory, id)} ${isSaved ? "from saved items" : "for later"}`);
+      star.title = isSaved ? "Saved: click to forget" : "Save for later";
+    }
   }
+  rememberSetup();
   updateTotals();
 }, listenerOptions);
 
@@ -710,6 +822,9 @@ function restoreConfig(config) {
 try {
   if (options.units != null && normalizeUnits(options.units) !== options.units) {
     throw new Error('Units must be "ml" or "floz".');
+  }
+  if (options.savedItems != null && !Array.isArray(options.savedItems)) {
+    throw new Error("savedItems must be an array.");
   }
   syncUnitLabels();
   const requestedDurationMin = options.durationMin;

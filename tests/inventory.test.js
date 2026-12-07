@@ -2,6 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   addPreset,
+  addSaved,
+  findSaved,
+  normalizeSavedItems,
+  saveItem,
+  savedLabel,
+  savedValues,
+  unsaveItem,
   applySodiumSuggestion,
   duplicateItem,
   emptyInventory,
@@ -117,4 +124,71 @@ test("rendered names are escaped", () => {
   assert.ok(!html.includes("<img"), "markup in a name must not render");
   assert.match(html, /&lt;img src=x/);
   assert.match(renderInventory(emptyInventory(), null), /Nothing packed yet/);
+});
+
+test("saved items keep what an item is, reuse identical saves, and number clashing names", () => {
+  const state = emptyInventory();
+  const bottle = addPreset(state, "bottle");
+  const gel = addPreset(state, "gel");
+  const salty = addPreset(state, "gel");
+  setField(state, salty, "sodium", "200");
+  const vest = addPreset(state, "vest");
+
+  assert.equal(saveItem([], state, vest).error, "This item can't be saved.");
+  let saved = [];
+  const first = saveItem(saved, state, gel);
+  saved = first.items;
+  assert.deepEqual(first.item, { id: "saved-1", kind: "solid", label: "Gel", carbs: 45, sodium: 0, portion: 1, minGapMin: 0 });
+  assert.equal(first.existing, false);
+
+  // Same values (name case aside) reuse the saved item.
+  const copy = duplicateItem(state, gel);
+  setField(state, copy, "label", " gel ");
+  setField(state, copy, "stock", "9");
+  const again = saveItem(saved, state, copy);
+  assert.equal(again.existing, true);
+  assert.equal(again.items, saved);
+
+  // Same name, other values: saved as "Gel 2", and the packed row follows.
+  const clash = saveItem(saved, state, salty);
+  saved = clash.items;
+  assert.equal(clash.renamedFrom, "Gel");
+  assert.equal(clash.item.label, "Gel 2");
+  assert.equal(itemName(state, salty), "Gel 2");
+  assert.ok(findSaved(saved, savedValues(state, salty)));
+
+  saved = saveItem(saved, state, bottle).items;
+  assert.equal(savedLabel(saved[2], "floz"), "Bottle · 21 fl oz · 105 g · 1,200 mg");
+  assert.equal(savedLabel(saved[1]), "Gel 2 · 45 g · 200 mg");
+
+  setField(state, bottle, "volumeMl", "");
+  assert.match(saveItem(saved, state, bottle).error, /positive volume/);
+  assert.equal(unsaveItem(saved, "saved-1").length, 2);
+});
+
+test("saved items pack one unit at a time, and bad stored entries are dropped", () => {
+  const saved = normalizeSavedItems([
+    { id: "a", kind: "bottle", volumeMl: 500, carbs: 60, sodium: 400, sips: 10 },
+    { id: "a", kind: "salt", label: "Salt", sodium: 300, minGapMin: 0 },
+    { kind: "solid", label: "Bar", carbs: 40, sodium: 100, portion: 0.5, minGapMin: 45 },
+    { kind: "solid", label: "Bar", carbs: 40, sodium: 100, portion: 0.5, minGapMin: 45 },
+    { kind: "solid", label: "", carbs: 40, sodium: 0, portion: 1, minGapMin: 0 },
+    { kind: "bottle", volumeMl: 500, carbs: 60, sodium: 400, sips: 1.5 },
+    { kind: "vest", volumeMl: 2000 },
+    null,
+  ]);
+  assert.deepEqual(saved.map((item) => [item.id, item.kind]), [["a", "bottle"], ["saved-1", "salt"], ["saved-2", "solid"]]);
+  assert.deepEqual(normalizeSavedItems("nope"), []);
+
+  const state = emptyInventory();
+  const ids = saved.map((item) => addSaved(state, item));
+  assert.deepEqual(state.bottles, [{ id: ids[0], volumeMl: 500, carbs: 60, sodium: 400, sips: 10 }]);
+  assert.equal(state.salts[0].stock, 1);
+  assert.deepEqual({ ...state.solids[0], id: undefined }, { id: undefined, label: "Bar", type: "solid", carbs: 40, sodium: 100, stock: 1, portion: 0.5, minGapMin: 45 });
+
+  const html = renderInventory(state, null, "ml", { saved, canSave: true });
+  assert.match(html, /<option value="saved:a">Bottle · 500 ml · 60 g · 400 mg<\/option>/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.doesNotMatch(renderInventory(state, null, "ml", { saved }), /data-action="save"/);
+  assert.match(renderInventory(emptyInventory(), null, "ml", { saved, lastSetup: true }), /Load last setup[\s\S]*data-saved-id="saved-2"/);
 });
