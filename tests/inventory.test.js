@@ -4,6 +4,10 @@ import {
   addPreset,
   addSaved,
   findSaved,
+  mergeSaved,
+  savedItemsExport,
+  savedItemsFromFile,
+  updateSaved,
   normalizeSavedItems,
   saveItem,
   savedLabel,
@@ -191,4 +195,30 @@ test("saved items pack one unit at a time, and bad stored entries are dropped", 
   assert.match(html, /aria-pressed="true"/);
   assert.doesNotMatch(renderInventory(state, null, "ml", { saved }), /data-action="save"/);
   assert.match(renderInventory(emptyInventory(), null, "ml", { saved, lastSetup: true }), /Load last setup[\s\S]*data-saved-id="saved-2"/);
+});
+
+test("saved items edit in place, report clashes, and import from an export", () => {
+  const saved = normalizeSavedItems([
+    { kind: "solid", label: "Gel", carbs: 45, sodium: 0, portion: 1, minGapMin: 0 },
+    { kind: "solid", label: "Bar", carbs: 40, sodium: 100, portion: 0.5, minGapMin: 45 },
+  ]);
+  const edited = updateSaved(saved, "saved-1", { label: " Gel+ ", carbs: 45, sodium: 100, portion: 1, minGapMin: 0 });
+  assert.deepEqual(edited.items[0], { id: "saved-1", kind: "solid", label: "Gel+", carbs: 45, sodium: 100, portion: 1, minGapMin: 0 });
+  assert.equal(saved[0].label, "Gel", "the old list is not changed");
+  assert.match(updateSaved(saved, "saved-1", { label: "bar", carbs: 1, sodium: 0, portion: 1, minGapMin: 0 }).error, /Another saved item is called “bar”/);
+  assert.match(updateSaved(saved, "saved-1", { label: "Bar", carbs: 40, sodium: 100, portion: 0.5, minGapMin: 45 }).error, /Same values as “Bar · 40 g · 100 mg · half”/);
+  assert.match(updateSaved(saved, "saved-1", { label: "Gel", carbs: NaN, sodium: 0, portion: 1, minGapMin: 0 }).error, /zero or more/);
+  assert.match(updateSaved(saved, "nope", {}).error, /no longer exists/);
+
+  const file = savedItemsExport(saved);
+  assert.deepEqual(savedItemsFromFile(file), saved);
+  assert.equal(savedItemsFromFile("not json"), null);
+  assert.equal(savedItemsFromFile('{"other": 1}'), null);
+  const merged = mergeSaved([saved[0]], [
+    ...savedItemsFromFile(file),
+    { kind: "solid", label: "Gel", carbs: 30, sodium: 0, portion: 1, minGapMin: 0 },
+    { kind: "bottle", volumeMl: -1, carbs: 0, sodium: 0, sips: 1 },
+  ]);
+  assert.deepEqual([merged.added, merged.skipped], [2, 1]);
+  assert.deepEqual(merged.items.map((item) => [item.id, item.label]), [["saved-1", "Gel"], ["saved-2", "Bar"], ["saved-3", "Gel 2"]]);
 });

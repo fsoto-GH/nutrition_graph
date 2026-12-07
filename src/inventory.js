@@ -302,11 +302,9 @@ export function saveItem(saved, state, id) {
   const match = findSaved(saved, values);
   if (match) return { items: saved, item: match, existing: true };
   let renamedFrom = null;
-  if ("label" in values && saved.some((item) => item.kind === values.kind && sameName(item.label, values.label))) {
+  if (nameTaken(saved, values)) {
     renamedFrom = values.label;
-    let n = 2;
-    while (saved.some((item) => item.kind === values.kind && sameName(item.label, `${renamedFrom} ${n}`))) n += 1;
-    values.label = `${renamedFrom} ${n}`;
+    values.label = freeName(saved, values);
     findItem(state, id).label = values.label;
   }
   const item = { id: nextSavedId(saved), ...values };
@@ -315,6 +313,72 @@ export function saveItem(saved, state, id) {
 
 export function unsaveItem(saved, savedId) {
   return saved.filter((item) => item.id !== savedId);
+}
+
+/** True when another saved item of the same kind already uses `values.label`. */
+function nameTaken(saved, values, exceptId = null) {
+  return "label" in values && saved.some((item) => item.id !== exceptId && item.kind === values.kind && sameName(item.label, values.label));
+}
+
+/** `values.label` with the lowest number that makes it unique: "Gel 2", "Gel 3"… */
+function freeName(saved, values) {
+  let n = 2;
+  while (nameTaken(saved, { ...values, label: `${values.label} ${n}` })) n += 1;
+  return `${values.label} ${n}`;
+}
+
+/**
+ * Replace a saved item's values. Returns `{ items }` or `{ error }`: edits
+ * are explicit, so a clash is reported rather than renamed.
+ */
+export function updateSaved(saved, savedId, values) {
+  const current = saved.find((item) => item.id === savedId);
+  if (!current) return { error: "That saved item no longer exists." };
+  const next = { kind: current.kind };
+  for (const field of SAVED_FIELDS[current.kind]) next[field] = field === "label" ? String(values.label ?? "").trim() : values[field];
+  const problem = savedItemProblem(next);
+  if (problem) return { error: problem };
+  const twin = saved.find((item) => item.id !== savedId && sameValues(item, next));
+  if (twin) return { error: `Same values as “${savedLabel(twin)}”, which is already saved.` };
+  if (nameTaken(saved, next, savedId)) return { error: `Another saved item is called “${next.label}”.` };
+  return { items: saved.map((item) => (item.id === savedId ? { id: savedId, ...next } : item)) };
+}
+
+/**
+ * Add imported items to the list. Invalid entries are dropped, identical
+ * ones skipped, and clashing names numbered. Returns `{ items, added, skipped }`.
+ */
+export function mergeSaved(saved, incoming) {
+  const items = [...saved];
+  let added = 0;
+  let skipped = 0;
+  for (const entry of normalizeSavedItems(incoming)) {
+    const { id, ...values } = entry;
+    if (findSaved(items, values)) {
+      skipped += 1;
+      continue;
+    }
+    if (nameTaken(items, values)) values.label = freeName(items, values);
+    items.push({ id: nextSavedId(items), ...values });
+    added += 1;
+  }
+  return { items, added, skipped };
+}
+
+/** Items from an exported file: the export object, or a bare array. Null when neither. */
+export function savedItemsFromFile(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const list = Array.isArray(data) ? data : data?.items;
+  return Array.isArray(list) ? list : null;
+}
+
+export function savedItemsExport(saved) {
+  return JSON.stringify({ format: "fuel-planner-saved-items", version: 1, items: saved }, null, 2);
 }
 
 /** Pack one of a saved item; returns the new packed item's id. */
@@ -512,12 +576,78 @@ export function renderTotals(state, needed, units = "ml") {
     <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${advice}`;
 }
 
+const LIBRARY_GROUPS = [["bottle", "Bottles"], ["solid", "Solid fuel"], ["salt", "Sodium"]];
+
+function savedEditor(item, units, error) {
+  const sid = escapeHtml(item.id);
+  const num = (field, label, attrs = 'min="0" step="any"') => `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(item[field]) ? item[field] : ""}" data-saved-field="${field}"></label>`;
+  const name = `<label class="pack-field-wide">Name<input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`;
+  let fields;
+  if (item.kind === "bottle") {
+    fields = `<label>Volume <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(item.volumeMl, units)}" data-shown="${inputValue(item.volumeMl, units)}" data-ml="${item.volumeMl}" data-saved-field="volumeMl"></label>`
+      + num("carbs", 'Carbs <span class="unit">g / bottle</span>')
+      + num("sodium", 'Sodium <span class="unit">mg / bottle</span>')
+      + num("sips", 'Sips <span class="unit">per bottle</span>', 'min="1" max="48" step="1"');
+  } else if (item.kind === "salt") {
+    fields = name + num("sodium", 'Sodium <span class="unit">mg each</span>') + num("minGapMin", 'Minimum gap <span class="unit">minutes</span>');
+  } else {
+    fields = name
+      + num("carbs", 'Carbs <span class="unit">g each</span>')
+      + num("sodium", 'Sodium <span class="unit">mg each</span>')
+      + `<label>Portion<select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
+      + num("minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>');
+  }
+  const problem = error ? `<p class="pack-advice" role="alert">${escapeHtml(error)}</p>` : "";
+  return `<div class="pack-editor" data-saved-form="${sid}"><div class="pack-fields">${fields}</div>${problem}
+    <div class="pack-editor-actions"><button type="button" class="text-button" data-action="update-saved" data-saved-id="${sid}">Save changes</button><button type="button" class="text-button text-button-quiet" data-action="cancel-saved" data-saved-id="${sid}">Cancel</button></div></div>`;
+}
+
+function savedRow(item, units, ctx) {
+  const sid = escapeHtml(item.id);
+  const [name, ...rest] = savedLabel(item, units).split(" · ");
+  const editing = ctx.editingSaved === item.id;
+  const label = escapeHtml(savedLabel(item, units));
+  return `<li class="pack-row${editing ? " is-editing" : ""}" data-saved-row="${sid}">
+    <div class="pack-line"><strong class="pack-name">${escapeHtml(name)}</strong><span class="pack-detail">${escapeHtml(rest.join(" · "))}</span>
+      <span class="pack-actions"><button type="button" class="pack-icon" data-action="add-saved" data-saved-id="${sid}" aria-label="Pack one ${label}" title="Pack one">+</button><button type="button" class="pack-icon" data-action="${editing ? "cancel-saved" : "edit-saved"}" data-saved-id="${sid}" aria-label="${editing ? "Stop editing" : "Edit"} saved ${label}" aria-expanded="${editing}" title="Edit">✎</button><button type="button" class="pack-icon" data-action="forget-saved" data-saved-id="${sid}" aria-label="Forget saved ${label}" title="Forget">✕</button></span>
+    </div>${editing ? savedEditor(item, units, ctx.savedError) : ""}</li>`;
+}
+
+/** "Saved items": a closed-by-default list to pack, edit, forget, export and import saved items. */
+export function renderLibrary(units, ctx) {
+  const saved = ctx.saved;
+  const groups = LIBRARY_GROUPS
+    .map(([kind, title]) => [title, saved.filter((item) => item.kind === kind)])
+    .filter(([, items]) => items.length)
+    .map(([title, items]) => `<h4>${title}</h4><ul class="pack-list">${items.map((item) => savedRow(item, units, ctx)).join("")}</ul>`)
+    .join("");
+  const body = groups || `<p class="pack-empty">Star ☆ a packed item to save it here, or import a list.</p>`;
+  const clear = !saved.length ? ""
+    : ctx.confirmClear
+      ? `<span class="pack-confirm">Forget all ${saved.length}? <button type="button" class="text-button text-button-danger" data-action="clear-saved">Forget all</button><button type="button" class="text-button text-button-quiet" data-action="keep-saved">Keep</button></span>`
+      : `<button type="button" class="text-button text-button-quiet" data-action="clear-saved">Clear all…</button>`;
+  return `<details class="pack-library" data-library data-no-change${ctx.libraryOpen ? " open" : ""}>
+    <summary>Saved items (${saved.length})</summary>
+    <div class="pack-library-body">${body}
+      <div class="pack-library-actions">
+        <button type="button" class="text-button" data-action="export-saved"${saved.length ? "" : " disabled"}>Export</button>
+        <button type="button" class="text-button" data-action="import-saved">Import</button>
+        <input type="file" id="saved-import-file" accept="application/json,.json" hidden aria-hidden="true" tabindex="-1">
+        ${clear}
+      </div>
+    </div>
+  </details>`;
+}
+
 /**
  * The whole of section 02's item area. `ctx`: `saved` items, `canSave` (show
- * the ☆ buttons), `lastSetup` (offer "Load last setup"), and a `notice`.
+ * the ☆ buttons and the "Saved items" list), `lastSetup` (offer "Load last
+ * setup"), a `notice`, and the saved list's state: `libraryOpen`,
+ * `editingSaved` (an id), `savedError`, `confirmClear`.
  */
 export function renderInventory(state, needed, units = "ml", ctx = {}) {
-  const context = { saved: [], canSave: false, lastSetup: false, notice: "", ...ctx };
+  const context = { saved: [], canSave: false, lastSetup: false, notice: "", libraryOpen: false, editingSaved: null, savedError: "", confirmClear: false, ...ctx };
+  const library = context.canSave ? renderLibrary(units, context) : "";
   const notice = context.notice ? `<p class="pack-notice-bar" role="status">${escapeHtml(context.notice)}</p>` : "";
   if (isEmpty(state)) {
     const options = GROUPS.map((group) => `<optgroup label="${escapeHtml(group.title)}">${presetOptions(group.key, state)}</optgroup>`).join("");
@@ -532,8 +662,8 @@ export function renderInventory(state, needed, units = "ml", ctx = {}) {
       <p>Add what you'll carry. Each preset starts with typical values you can edit.</p>
       ${last}${tiles}
       ${picker("add-any", "Item to add", options)}
-    </div>`;
+    </div>${library}`;
   }
   return `${notice}<div class="pack-totals" data-totals aria-live="polite">${renderTotals(state, needed, units)}</div>
-    ${GROUPS.map((group) => groupHtml(state, group, units, context)).join("")}`;
+    ${GROUPS.map((group) => groupHtml(state, group, units, context)).join("")}${library}`;
 }

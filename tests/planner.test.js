@@ -158,7 +158,7 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     assert.ok(disclosures.every((d) => !d.open), "rules start collapsed");
     assert.ok(disclosures[0].querySelector("#sweat-rate") && disclosures[0].querySelector("#apply-sweat-estimate"));
     assert.ok(disclosures[1].querySelector("#concentration-cap") && disclosures[1].querySelector("#rolling-window"));
-    assert.equal(root.querySelector(".inventory-panel details"), null, "section 02 holds only the inventory");
+    assert.equal(root.querySelector(".inventory-panel details.advanced-rules"), null, "the rules left section 02");
     root.getElementById("preview-button").click();
     assert.match(root.getElementById("status-message").textContent, /Add what you'll carry/);
 
@@ -322,7 +322,8 @@ test("saved items and the last setup carry over between plans", async () => {
     };
     const star = (id) => inventory().querySelector(`[data-action="save"][data-id="${id}"]`);
 
-    assert.doesNotMatch(inventory().textContent, /Load last setup|Saved items/);
+    assert.doesNotMatch(inventory().textContent, /Load last setup/);
+    assert.equal(inventory().querySelector(".pack-saved"), null, "no saved tiles yet");
     add("add-any", "gel");
     type("solid-1", "sodium", "100");
     type("solid-1", "stock", "4");
@@ -344,6 +345,51 @@ test("saved items and the last setup carry over between plans", async () => {
     assert.match(inventory().querySelector('[data-id="solid-2"] [data-summary]').textContent, /^×1 · 45 g · 100 mg/);
     star("solid-2").click();
     assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "★ forgets the saved item");
+
+    // The "Saved items" list edits and forgets entries without touching what's packed.
+    const library = () => inventory().querySelector("[data-library]");
+    assert.match(library().querySelector("summary").textContent, /Saved items \(1\)/);
+    assert.equal(library().open, false);
+    library().open = true;
+    library().querySelector('[data-action="edit-saved"]').click();
+    assert.ok(library().open, "stays open across redraws");
+    const savedField = (field) => library().querySelector(`[data-saved-field="${field}"]`);
+    savedField("label").value = "Gel";
+    savedField("carbs").value = "";
+    library().querySelector('[data-action="update-saved"]').click();
+    assert.match(library().textContent, /zero or more/);
+    savedField("carbs").value = "40";
+    library().querySelector('[data-action="update-saved"]').click();
+    assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items"))[0].carbs, 40);
+    assert.match(inventory().textContent, /Items already packed keep their own values/);
+    assert.match(inventory().querySelector('[data-id="solid-1"] [data-summary]').textContent, /45 g/);
+    assert.equal(star("solid-1").textContent, "☆");
+    library().querySelector('[data-action="edit-saved"]').click();
+    savedField("carbs").value = "45";
+    library().querySelector('[data-action="update-saved"]').click();
+
+    // A saved bottle edited in fl oz keeps its exact ml unless the volume is changed.
+    add("add-bottles", "bottle");
+    star("bottle-1").click();
+    root.querySelector('[data-units="floz"]').click();
+    library().querySelector('[data-saved-id="saved-1"][data-action="edit-saved"]').click();
+    savedField("carbs").value = "90";
+    library().querySelector('[data-action="update-saved"]').click();
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items"))[1], { id: "saved-1", kind: "bottle", volumeMl: 621, carbs: 90, sodium: 1200, sips: 12 });
+    root.querySelector('[data-units="ml"]').click();
+    library().querySelector('[data-action="forget-saved"][data-saved-id="saved-1"]').click();
+    click('[data-action="remove"][data-id="bottle-1"]');
+
+    // Clear all asks once, and Keep backs out.
+    library().querySelector('[data-action="clear-saved"]').click();
+    assert.match(library().textContent, /Forget all 1\?/);
+    library().querySelector('[data-action="keep-saved"]').click();
+    assert.doesNotMatch(library().textContent, /Forget all 1\?/);
+    library().querySelector('[data-action="clear-saved"]').click();
+    library().querySelector('[data-action="clear-saved"]').click();
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")), []);
+    assert.match(library().textContent, /Star ☆ a packed item/);
+    star("solid-1").click();
     planner.destroy();
 
     // A fresh standalone planner starts empty but offers the last setup and the saved items.

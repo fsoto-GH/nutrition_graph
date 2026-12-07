@@ -35,8 +35,12 @@ import {
   saveItem,
   savedValues,
   findSaved,
+  mergeSaved,
+  savedItemsExport,
+  savedItemsFromFile,
   setField,
   unsaveItem,
+  updateSaved,
   waterNote,
 } from "./inventory.js";
 import { optimizeSchedule } from "./optimizer.js";
@@ -118,6 +122,8 @@ let savedItems = normalizeSavedItems(options.savedItems ?? (options.embedded ? [
 const canSaveItems = !options.embedded || typeof options.onSavedItemsChange === "function";
 /** One-line message shown at the top of section 02 until the next change there. */
 let inventoryNotice = "";
+/** The "Saved items" list: open or not, which entry is being edited, its error, and a pending "Clear all". */
+const library = { open: false, editing: null, error: "", confirmClear: false };
 
 function storedUnits() {
   try {
@@ -422,11 +428,18 @@ function neededNow() {
 
 /** Redraw section 02 and put focus back on the element that matches `focusSelector`. */
 function renderInventoryArea(focusSelector = null) {
+  // Keep the "Saved items" list open or closed as the rider left it.
+  const details = byId("inventory").querySelector("[data-library]");
+  if (details) library.open = details.open;
   byId("inventory").innerHTML = renderInventory(inventory, neededNow(), units, {
     saved: savedItems,
     canSave: canSaveItems,
     lastSetup: Boolean(lastSetup()),
     notice: inventoryNotice,
+    libraryOpen: library.open,
+    editingSaved: library.editing,
+    savedError: library.error,
+    confirmClear: library.confirmClear,
   });
   if (focusSelector) byId("inventory").querySelector(focusSelector)?.focus();
 }
@@ -467,6 +480,85 @@ function setSavedItems(next) {
   options.onSavedItemsChange?.(JSON.parse(JSON.stringify(savedItems)));
 }
 
+/** Edit, forget, export, import and clear in the "Saved items" list. None of these touch what's packed. */
+function savedListAction(action, savedId) {
+  const sel = (selector) => `[data-library] ${selector}`;
+  if (action === "edit-saved") {
+    library.editing = savedId;
+    library.error = "";
+    renderInventoryArea(sel(`[data-saved-form="${cssId(savedId)}"] [data-saved-field]`));
+  } else if (action === "cancel-saved") {
+    library.editing = null;
+    library.error = "";
+    renderInventoryArea(sel(`[data-action="edit-saved"][data-saved-id="${cssId(savedId)}"]`));
+  } else if (action === "update-saved") {
+    const form = byId("inventory").querySelector(`[data-saved-form="${cssId(savedId)}"]`);
+    const values = {};
+    for (const input of form.querySelectorAll("[data-saved-field]")) {
+      const field = input.dataset.savedField;
+      if (field === "label") values.label = input.value;
+      else if (input.value.trim() === "") values[field] = NaN;
+      // An untouched volume keeps its exact ml; rounding to 0.1 fl oz would otherwise change it.
+      else if (field === "volumeMl") values[field] = input.value === input.dataset.shown ? Number(input.dataset.ml) : fromDisplay(Number(input.value), units);
+      else values[field] = Number(input.value);
+    }
+    const result = updateSaved(savedItems, savedId, values);
+    if (result.error) {
+      library.error = result.error;
+      renderInventoryArea(sel(`[data-saved-form="${cssId(savedId)}"] [data-saved-field]`));
+      return;
+    }
+    setSavedItems(result.items);
+    library.editing = null;
+    library.error = "";
+    inventoryNotice = "Saved item updated. Items already packed keep their own values.";
+    renderInventoryArea(sel(`[data-action="edit-saved"][data-saved-id="${cssId(savedId)}"]`));
+  } else if (action === "forget-saved") {
+    if (library.editing === savedId) library.editing = null;
+    setSavedItems(unsaveItem(savedItems, savedId));
+    renderInventoryArea(sel("summary"));
+  } else if (action === "export-saved") {
+    if (!savedItems.length) return;
+    const blob = new Blob([savedItemsExport(savedItems)], { type: "application/json" });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.download = "fuel-saved-items.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else if (action === "import-saved") {
+    byId("inventory").querySelector("#saved-import-file")?.click();
+  } else if (action === "clear-saved") {
+    if (!library.confirmClear) {
+      library.confirmClear = true;
+      renderInventoryArea(sel('[data-action="clear-saved"]'));
+      return;
+    }
+    library.confirmClear = false;
+    library.editing = null;
+    setSavedItems([]);
+    inventoryNotice = "Saved items cleared.";
+    renderInventoryArea(sel("summary"));
+  } else if (action === "keep-saved") {
+    renderInventoryArea(sel('[data-action="clear-saved"]'));
+  }
+}
+
+/** Merge an exported saved-items file into the list. */
+async function importSavedItems(file) {
+  const list = savedItemsFromFile(await file.text());
+  if (destroyed) return;
+  const result = list ? mergeSaved(savedItems, list) : null;
+  if (!result || (!result.added && !result.skipped)) {
+    inventoryNotice = "No saved items found in that file.";
+  } else {
+    if (result.added) setSavedItems(result.items);
+    inventoryNotice = `Imported ${result.added} saved item${result.added === 1 ? "" : "s"}${result.skipped ? ` (${result.skipped} already saved)` : ""}.`;
+  }
+  library.open = true;
+  renderInventoryArea(`[data-library] summary`);
+}
+
 function packItem(value) {
   if (value.startsWith("saved:")) {
     const item = savedItems.find((entry) => entry.id === value.slice("saved:".length));
@@ -482,6 +574,11 @@ byId("inventory").addEventListener("click", (event) => {
   if (!button || button.dataset.action === "drag") return;
   const { action, id } = button.dataset;
   inventoryNotice = "";
+  if (action !== "clear-saved") library.confirmClear = false;
+  if (action.endsWith("-saved") && action !== "add-saved") {
+    savedListAction(action, button.dataset.savedId);
+    return;
+  }
   if (action === "add" || action === "add-saved") {
     const value = action === "add-saved"
       ? `saved:${button.dataset.savedId}`
@@ -532,6 +629,12 @@ byId("inventory").addEventListener("click", (event) => {
     const needed = neededNow();
     if (needed && applySodiumSuggestion(inventory, needed)) inventoryChanged();
   }
+}, listenerOptions);
+
+byId("inventory").addEventListener("change", (event) => {
+  if (event.target.id !== "saved-import-file") return;
+  const file = event.target.files?.[0];
+  if (file) importSavedItems(file);
 }, listenerOptions);
 
 // Typing edits one field in place; only the row's summary and the totals redraw, so focus stays put.
