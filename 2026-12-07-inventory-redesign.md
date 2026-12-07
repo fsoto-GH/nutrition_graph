@@ -92,7 +92,7 @@ At the end of this phase the current UI still works: `readConfig` builds the v2 
 - `package.json`: 1.3.0 → **1.4.0**. Nothing is published, so there's no need for a major bump. The new version gives the tarball a new file name, so CPC's lockfile checksum updates cleanly.
 - CPC, as a separate change in that repo:
   - Vendor `fuel-hydration-scheduler-1.4.0.tgz`, run `npm install` to update the lock entry, and delete the 1.3.0 tarball.
-  - Change `schemaVersion: 1` to `2` in `frontend/src/types.ts` and wherever CPC checks it.
+  - Move the fuel-plan fixtures in `fueling.test.ts` and `FuelingView.test.tsx` to version 2 (per-bottle values, no `greedy`); the "unreadable plan" test now uses version 1. CPC's own code only reads `config.bottles.length`. The `schemaVersion: 1` in `frontend/src/types.ts` belongs to the realtime payload and stays.
   - Plans saved locally during earlier testing will no longer open, which is expected.
 
 ## Tests (`node --test`, with happy-dom for the planner)

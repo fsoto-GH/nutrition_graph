@@ -30,15 +30,58 @@ planner.destroy();
 `durationMin` is minutes, from 1 to 1,440 inclusive; cadence and gaps are
 minutes. Nutrients use grams carbohydrate, milligrams sodium, and milliliters
 fluid. `embedded: true` hides standalone branding and places cadence and spacing
-overrides behind a disclosure. The inventory ("what you carry") starts empty; pass
-`defaults.inventory` (any of `bottles`, `solids`, `vestVolumeMl`, `vestSipMl`, in
-the plan document's config shape) to start with items packed. An optimized, feasible plan produces a JSON-serializable version 2
-document with its configuration, events, and pinned solver version. In version 2,
-each bottle carries its own `carbs`, `sodium` and `sips`; version 1 documents are
-not read. `getDocument`
-throws if the inputs have changed or optimization has not succeeded. To reopen a
+overrides behind a disclosure.
+
+An optimized, feasible plan produces a JSON-serializable version 2 document
+with its configuration, events, and pinned solver version. In version 2, each
+bottle carries its own `volumeMl`, `carbs`, `sodium` and `sips`, and bottles are
+drunk in list order; version 1 documents are not read. `getDocument` throws if
+the inputs have changed or optimization has not succeeded. To reopen a
 plan, pass it as `options.document`; it is rendered without re-solving. An
 unsupported or malformed document throws rather than silently resetting.
+
+### What you carry
+
+Section 02 starts empty. Pass `defaults.inventory` (any of `bottles`, `solids`,
+`vestVolumeMl`, `vestSipMl`, in the plan document's config shape) to start with
+items packed; it is ignored when `document` is given.
+
+Riders can save single items with ☆ (a bottle's volume and mix; a gel's or
+salt tab's name, carbs, sodium, portion and gap; never the count) and pack them
+again from each group's add list or the "Saved items" list, where they can also
+be edited, exported, and imported. The standalone planner keeps saved items and
+the last packed setup in `localStorage`. Embedded, the host owns the list:
+
+```js
+mountPlanner(element, {
+  embedded: true,
+  savedItems: user.savedFuelItems ?? [],
+  onSavedItemsChange: (items) => saveForUser(items), // shows ☆ and the list
+});
+```
+
+Without `onSavedItemsChange`, embedded planners hide ☆ and the list (items in
+`savedItems` can still be packed). Invalid or duplicate entries are dropped;
+`savedItems` that is not an array throws.
+
+### Units
+
+Volumes display in millilitres (`"ml"`, the default) or US fluid ounces
+(`"floz"`), chosen with one switch at the top of the form. It is display only:
+documents always hold millilitres. Embedded hosts set the starting choice and
+hear about changes:
+
+```js
+mountPlanner(element, {
+  embedded: true,
+  units: prefersImperial ? "floz" : "ml",
+  onUnitsChange: (units) => rememberUnits(units),
+});
+```
+
+The standalone planner remembers the choice in `localStorage`.
+
+### Changing split time
 
 Hourly target rates and inventory are the plan's source of truth; the timed
 schedule is solved for one split duration. When the split's projected time
@@ -73,7 +116,7 @@ the planner's light defaults (listed at the top of `src/styles.css`).
 | `--fhs-radius` | Corner radius of panels, cards, inputs, and buttons |
 | `--fhs-bg`, `--fhs-surface`, `--fhs-surface-raised`, `--fhs-surface-sunken`, `--fhs-input-bg`, `--fhs-input-border` | Backgrounds and inputs |
 | `--fhs-ink`, `--fhs-text`, `--fhs-muted`, `--fhs-faint`, `--fhs-line`, `--fhs-line-soft` | Text and divider colors |
-| `--fhs-accent`, `--fhs-accent-hover`, `--fhs-accent-soft`, `--fhs-accent-border`, `--fhs-on-accent`, `--fhs-link`, `--fhs-focus`, `--fhs-focus-ring`, `--fhs-highlight-bg`, `--fhs-highlight-border` | Buttons, links, focus, and the bottle card |
+| `--fhs-accent`, `--fhs-accent-hover`, `--fhs-accent-soft`, `--fhs-accent-border`, `--fhs-on-accent`, `--fhs-link`, `--fhs-focus`, `--fhs-focus-ring`, `--fhs-highlight-bg`, `--fhs-highlight-border` | Buttons, links, focus, and the row being edited |
 | `--fhs-warn`, `--fhs-warn-text`, `--fhs-warn-bg`, `--fhs-warn-border`, `--fhs-success-text`, `--fhs-success-bg`, `--fhs-success-border` | Status messages and diagnostics |
 | `--fhs-carbs`, `--fhs-sodium`, `--fhs-fluid`, `--fhs-chart-target`, `--fhs-chart-grid` | Chart series |
 | `--fhs-bottle-1` … `--fhs-bottle-3`, `--fhs-bottle-empty`, `--fhs-lane-text`, `--fhs-gel`, `--fhs-chew`, `--fhs-water`, `--fhs-gel-soft`, `--fhs-chew-soft`, `--fhs-bottle-soft`, `--fhs-water-soft` | Timeline lanes and item icons |
