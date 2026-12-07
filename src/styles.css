@@ -257,6 +257,7 @@ input::placeholder { color: var(--fhs-faint); font: calc(11px * var(--fhs-text-s
 
 @media (max-width: 780px) {
   .stint-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sweat-estimate-row { flex-direction: column; gap: 4px; }
   .pack-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: 1fr; }
   .chart-card svg { max-height: 210px; }

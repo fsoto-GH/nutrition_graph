@@ -152,6 +152,13 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     const details = (group) => rows(group).map((row) => row.querySelector("[data-summary]").textContent);
 
     assert.match(inventory.textContent, /Nothing packed yet/);
+    const setup = root.querySelector(".setup-panel");
+    const disclosures = [...setup.querySelectorAll("details.advanced-rules")];
+    assert.deepEqual(disclosures.map((d) => d.querySelector("summary").textContent), ["Sweat test", "Absorption limits"]);
+    assert.ok(disclosures.every((d) => !d.open), "rules start collapsed");
+    assert.ok(disclosures[0].querySelector("#sweat-rate") && disclosures[0].querySelector("#apply-sweat-estimate"));
+    assert.ok(disclosures[1].querySelector("#concentration-cap") && disclosures[1].querySelector("#rolling-window"));
+    assert.equal(root.querySelector(".inventory-panel details"), null, "section 02 holds only the inventory");
     root.getElementById("preview-button").click();
     assert.match(root.getElementById("status-message").textContent, /Add what you'll carry/);
 

@@ -57,6 +57,24 @@
               <tbody id="target-rows"></tbody>
             </table>
           </div>
+          <details class="advanced-rules sweat-test">
+            <summary>Sweat test</summary>
+            <p class="rule-note">Have sweat-test results? Turn them into fluid and sodium targets.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Sweat rate <span class="unit" id="sweat-rate-unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="0.1" placeholder="Not tested" /></label>
+              <label>Sweat sodium <span class="unit">mg / L, optional</span><input id="sweat-sodium" type="number" min="0" step="50" placeholder="Not tested" /></label>
+              <label>Allowed fluid deficit <span class="unit" id="allowed-deficit-unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="0.1" placeholder="Optional" /></label>
+            </div>
+            <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium for sodium. Review the hourly curve after applying.</p></div>
+          </details>
+          <details class="advanced-rules absorption-limits">
+            <summary>Absorption limits</summary>
+            <p class="rule-note">How concentrated your drinking can get. Carbs eaten count against the fluid drunk around them.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Concentration cap <span class="unit">% carbs by fluid</span><input id="concentration-cap" type="number" min="5" max="30" step="0.5" value="12" /></label>
+              <label>Rolling window <span class="unit">minutes</span><input id="rolling-window" type="number" min="10" max="240" step="10" value="60" /></label>
+            </div>
+          </details>
         </section>
 
         <section class="panel inventory-panel">
@@ -65,17 +83,6 @@
             <span class="micro-copy">Nutrients are per serving</span>
           </div>
           <div id="inventory" class="inventory"></div>
-          <details class="advanced-rules">
-            <summary>Advanced rules</summary>
-            <div class="input-grid stint-grid rule-grid">
-              <label>Concentration cap <span class="unit">% carbs by fluid</span><input id="concentration-cap" type="number" min="5" max="30" step="0.5" value="12" /></label>
-              <label>Rolling window <span class="unit">minutes</span><input id="rolling-window" type="number" min="10" max="240" step="10" value="60" /></label>
-              <label>Sweat rate <span class="unit" id="sweat-rate-unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="0.1" placeholder="Not tested" /></label>
-              <label>Sweat sodium <span class="unit">mg / L, optional</span><input id="sweat-sodium" type="number" min="0" step="50" placeholder="Not tested" /></label>
-              <label>Allowed fluid deficit <span class="unit" id="allowed-deficit-unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="0.1" placeholder="Optional" /></label>
-            </div>
-            <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium for sodium. Review the hourly curve after applying.</p></div>
-          </details>
         </section>
 
         <div class="action-row">
