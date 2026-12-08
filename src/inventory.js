@@ -468,7 +468,7 @@ function editor(state, id, units) {
       + numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium)
       + numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"');
   } else {
-    const name = `<label class="pack-field-wide">Name<input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`;
+    const name = `<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`;
     if (item.type === "salt") {
       fields = name
         + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
@@ -478,7 +478,7 @@ function editor(state, id, units) {
         + numberField(id, "carbs", 'Carbs <span class="unit">g each</span>', item.carbs)
         + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
         + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"')
-        + `<label>Portion<select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
+        + `<label>Portion <span class="unit">per cue</span><select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
         + numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin)
         + `<p class="pack-note" data-water>${escapeHtml(waterNote(item.carbs, units))}</p>`;
     }
@@ -581,7 +581,7 @@ const LIBRARY_GROUPS = [["bottle", "Bottles"], ["solid", "Solid fuel"], ["salt",
 function savedEditor(item, units, error) {
   const sid = escapeHtml(item.id);
   const num = (field, label, attrs = 'min="0" step="any"') => `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(item[field]) ? item[field] : ""}" data-saved-field="${field}"></label>`;
-  const name = `<label class="pack-field-wide">Name<input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`;
+  const name = `<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`;
   let fields;
   if (item.kind === "bottle") {
     fields = `<label>Volume <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(item.volumeMl, units)}" data-shown="${inputValue(item.volumeMl, units)}" data-ml="${item.volumeMl}" data-saved-field="volumeMl"></label>`
@@ -594,7 +594,7 @@ function savedEditor(item, units, error) {
     fields = name
       + num("carbs", 'Carbs <span class="unit">g each</span>')
       + num("sodium", 'Sodium <span class="unit">mg each</span>')
-      + `<label>Portion<select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
+      + `<label>Portion <span class="unit">per cue</span><select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
       + num("minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>');
   }
   const problem = error ? `<p class="pack-advice" role="alert">${escapeHtml(error)}</p>` : "";

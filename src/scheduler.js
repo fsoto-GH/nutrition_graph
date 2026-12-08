@@ -211,7 +211,8 @@ export function waterWindowCapacityMl(config, solidMin) {
   return Math.max(0, last - first + 1) * config.vestSipMl * MAX_VEST_SIPS_PER_SLOT;
 }
 
-export function buildGreedySchedule(config) {
+/** Greedy preview schedule. `formatFluid` writes volumes in its reasons (default: ml). */
+export function buildGreedySchedule(config, { formatFluid = formatMl } = {}) {
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join(" "));
 
@@ -269,7 +270,7 @@ export function buildGreedySchedule(config) {
     if (remaining > 0) {
       return {
         status: "infeasible",
-        reason: `${solid.waterNeededMl} ml of vest water cannot fit within ${WATER_WINDOW_MIN} minutes after a solid.`,
+        reason: `${formatFluid(solid.waterNeededMl)} of vest water cannot fit within ${WATER_WINDOW_MIN} minutes after a solid.`,
         events,
       };
     }

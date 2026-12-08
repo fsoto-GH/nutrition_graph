@@ -810,9 +810,13 @@ byId("preview-button").addEventListener("click", () => {
   currentDocument = null;
   try {
     const config = readConfig();
-    const result = buildGreedySchedule(config);
+    // Re-run on a units switch so the reason is written in the new units.
+    const preview = () => buildGreedySchedule(config, { formatFluid });
+    const result = preview();
     if (result.status !== "feasible") {
-      renderInfeasible(result, config, "Preview can’t meet the constraints");
+      const title = "Preview can’t meet the constraints";
+      renderInfeasible(result, config, title);
+      showResults = () => renderInfeasible(preview(), config, title);
       return;
     }
     renderFeasible(result, config, "preview");
