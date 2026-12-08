@@ -176,6 +176,18 @@ input::placeholder { color: var(--fhs-faint); font: calc(11px * var(--fhs-text-s
 .pack-editor { padding: 2px 17px 15px; }
 .pack-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 10px; }
 .pack-field-wide { grid-column: span 2; }
+.pack-fields + .pack-fields { margin-top: 10px; }
+.pack-col-2 { grid-column: 2; }
+/* Carbs, sodium and fluid inputs share the carried-vs-needed meter colors. */
+.nutrient-carbs input, .target-table [data-rate="carbsGph"] { border-left: 3px solid var(--fhs-carbs); }
+.nutrient-sodium input, .target-table [data-rate="sodiumMgph"] { border-left: 3px solid var(--fhs-sodium); }
+.nutrient-fluid input, .target-table [data-rate="fluidMlph"] { border-left: 3px solid var(--fhs-fluid); }
+.nutrient-carbs input:focus, .target-table [data-rate="carbsGph"]:focus { border-left-color: var(--fhs-carbs); }
+.nutrient-sodium input:focus, .target-table [data-rate="sodiumMgph"]:focus { border-left-color: var(--fhs-sodium); }
+.nutrient-fluid input:focus, .target-table [data-rate="fluidMlph"]:focus { border-left-color: var(--fhs-fluid); }
+.target-table th.th-carbs { color: var(--fhs-carbs); }
+.target-table th.th-sodium { color: var(--fhs-sodium); }
+.target-table th.th-fluid { color: var(--fhs-fluid); }
 .pack-fields label .unit { margin: 2px 0 6px; }
 .pack-note { grid-column: 1 / -1; margin: 2px 0 0; color: var(--fhs-muted); font-size: calc(10px * var(--fhs-text-scale)); }
 .pack-editor .text-button { margin-top: 8px; }

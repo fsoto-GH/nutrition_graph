@@ -167,14 +167,22 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     assert.equal(rows("bottles").length, 1);
     assert.ok(rows("bottles")[0].classList.contains("is-editing"), "a new item opens for editing");
 
-    const carbs = inventory.querySelector('[data-field="carbs"]');
-    carbs.value = "90";
-    carbs.dispatchEvent(new window.Event("input", { bubbles: true }));
+    // A mix bottle starts blank: the rider types its values.
+    const typeIn = (row, field, value) => {
+      const input = row.querySelector(`[data-field="${field}"]`);
+      input.value = value;
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    };
+    assert.match(details("bottles")[0], /^– ml · 0 g · 0 mg/);
+    typeIn(rows("bottles")[0], "volumeMl", "621");
+    typeIn(rows("bottles")[0], "carbs", "90");
     assert.match(details("bottles")[0], /90 g/);
     assert.match(inventory.querySelector("[data-totals]").textContent, /90 \/ 420 g/);
 
     inventory.querySelector('[data-action="duplicate"]').click();
     add("add-bottles", "bottle");
+    typeIn(rows("bottles")[2], "volumeMl", "621");
+    typeIn(rows("bottles")[2], "carbs", "105");
     assert.deepEqual(names("bottles"), ["Bottle 1", "Bottle 2", "Bottle 3"]);
     assert.deepEqual(details("bottles").map((text) => text.split(" · ")[1]), ["90 g", "90 g", "105 g"]);
 
@@ -186,7 +194,9 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     assert.deepEqual(names("bottles"), ["Bottle 1", "Bottle 2"]);
 
     add("add-solids", "gel");
+    typeIn(rows("solids")[0], "carbs", "45");
     add("add-solids", "gel");
+    typeIn(rows("solids")[1], "carbs", "45");
     const nameInput = inventory.querySelector('[data-field="label"]');
     nameInput.value = "Salted gel";
     nameInput.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -325,6 +335,7 @@ test("saved items and the last setup carry over between plans", async () => {
     assert.doesNotMatch(inventory().textContent, /Load last setup/);
     assert.equal(inventory().querySelector(".pack-saved"), null, "no saved tiles yet");
     add("add-any", "gel");
+    type("solid-1", "carbs", "45");
     type("solid-1", "sodium", "100");
     type("solid-1", "stock", "4");
     assert.equal(star("solid-1").textContent, "☆");
@@ -370,6 +381,7 @@ test("saved items and the last setup carry over between plans", async () => {
 
     // A saved bottle edited in fl oz keeps its exact ml unless the volume is changed.
     add("add-bottles", "bottle");
+    for (const [field, value] of [["volumeMl", "621"], ["carbs", "105"], ["sodium", "1200"]]) type("bottle-1", field, value);
     star("bottle-1").click();
     root.querySelector('[data-units="floz"]').click();
     library().querySelector('[data-saved-id="saved-1"][data-action="edit-saved"]').click();
@@ -413,6 +425,7 @@ test("saved items and the last setup carry over between plans", async () => {
     const reported = [];
     planner = mountPlanner(host, { embedded: true, savedItems: [], onSavedItemsChange: (items) => reported.push(items) });
     add("add-any", "bottle");
+    for (const [field, value] of [["volumeMl", "621"], ["carbs", "105"], ["sodium", "1200"]]) type("bottle-1", field, value);
     star("bottle-1").click();
     assert.deepEqual(reported, [[{ id: "saved-1", kind: "bottle", label: "", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }]]);
     assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "embedded planners leave storage alone");

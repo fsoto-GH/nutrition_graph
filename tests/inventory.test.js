@@ -16,6 +16,7 @@ import {
   applySodiumSuggestion,
   duplicateItem,
   emptyInventory,
+  findItem,
   inventoryConfig,
   inventoryFromConfig,
   isEmpty,
@@ -29,6 +30,14 @@ import {
   sodiumSuggestion,
 } from "../src/inventory.js";
 import { createDefaultTargets, validateConfig } from "../src/scheduler.js";
+
+/** Presets start blank; tests fill in the values a rider would type. */
+const MIX = { volumeMl: "621", carbs: "105", sodium: "1200" };
+function pack(state, preset, values = {}) {
+  const id = addPreset(state, preset);
+  for (const [field, value] of Object.entries(values)) setField(state, id, field, value);
+  return id;
+}
 
 test("presets land in their group with unique ids, and the vest is added once", () => {
   const state = emptyInventory();
@@ -75,8 +84,8 @@ test("blank number fields become NaN so validation catches them", () => {
 
 test("inventory config round-trips, and the vest is optional", () => {
   const state = emptyInventory();
-  addPreset(state, "bottle");
-  addPreset(state, "chew");
+  pack(state, "bottle", MIX);
+  pack(state, "chew", { carbs: "60" });
   addPreset(state, "other-sodium");
   const noVest = inventoryConfig(state);
   assert.equal(noVest.vestVolumeMl, 0);
@@ -93,8 +102,8 @@ test("inventory config round-trips, and the vest is optional", () => {
 
 test("look-alike items stay distinct in their summaries", () => {
   const state = emptyInventory();
-  const plain = addPreset(state, "gel");
-  const salted = addPreset(state, "gel");
+  const plain = pack(state, "gel", { carbs: "45" });
+  const salted = pack(state, "gel", { carbs: "45" });
   setField(state, salted, "sodium", "200");
   assert.notEqual(itemSummary(state, plain), itemSummary(state, salted));
   assert.match(itemSummary(state, salted), /45 g · 200 mg/);
@@ -102,8 +111,8 @@ test("look-alike items stay distinct in their summaries", () => {
 
 test("totals count everything packed and suggest salt tabs for a sodium gap", () => {
   const state = emptyInventory();
-  addPreset(state, "bottle");                       // 105 g, 1200 mg, 621 ml
-  const gel = addPreset(state, "gel");              // 3 × 45 g
+  pack(state, "bottle", MIX);                       // 105 g, 1200 mg, 621 ml
+  const gel = pack(state, "gel", { carbs: "45", stock: "3" }); // 3 × 45 g
   setField(state, gel, "sodium", "100");            // + 300 mg
   addPreset(state, "vest");                         // 2000 ml
   assert.deepEqual(packedTotals(state), { carbs: 240, sodium: 1500, fluidMl: 2621 });
@@ -132,9 +141,9 @@ test("rendered names are escaped", () => {
 
 test("saved items keep what an item is, reuse identical saves, and number clashing names", () => {
   const state = emptyInventory();
-  const bottle = addPreset(state, "bottle");
-  const gel = addPreset(state, "gel");
-  const salty = addPreset(state, "gel");
+  const bottle = pack(state, "bottle", MIX);
+  const gel = pack(state, "gel", { carbs: "45" });
+  const salty = pack(state, "gel", { carbs: "45" });
   setField(state, salty, "sodium", "200");
   const vest = addPreset(state, "vest");
 
@@ -228,7 +237,8 @@ test("bottles can be named drinks and keep their number in the drinking order", 
   const mix = addPreset(state, "bottle");
   const soda = addPreset(state, "soda");
   const water = addPreset(state, "water");
-  assert.deepEqual(state.bottles.map((b) => [b.label, b.carbs]), [["", 105], ["Soda", 65], ["Water", 0]]);
+  assert.deepEqual(state.bottles.map((b) => [b.label, b.carbs]), [["", 0], ["Soda", 65], ["Water", 0]]);
+  for (const [field, value] of Object.entries(MIX)) setField(state, mix, field, value);
   setField(state, soda, "label", "Sprite");
   assert.deepEqual([mix, soda, water].map((id) => itemName(state, id)), ["Bottle 1", "Bottle 2 · Sprite", "Bottle 3 · Water"]);
   moveBottle(state, water, 0);
@@ -247,10 +257,47 @@ test("bottles can be named drinks and keep their number in the drinking order", 
   assert.equal(saved[0].label, "Sprite");
   assert.equal(savedLabel(saved[0], "floz"), "Sprite · 20 fl oz · 65 g · 70 mg");
   saved = saveItem(saved, state, mix).items;
-  const other = addPreset(state, "bottle");
-  setField(state, other, "carbs", "90");
+  const other = pack(state, "bottle", { ...MIX, carbs: "90" });
   const second = saveItem(saved, state, other);
   assert.equal(second.renamedFrom, null);
   assert.equal(second.item.label, "");
   assert.equal(savedLabel(second.item), "Bottle · 621 ml · 90 g · 1,200 mg");
+});
+
+test("your own products start blank; store-bought drinks start from typical values", () => {
+  const state = emptyInventory();
+  const mix = findItem(state, addPreset(state, "bottle"));
+  assert.ok(Number.isNaN(mix.volumeMl), "volume must be typed in");
+  assert.deepEqual([mix.carbs, mix.sodium, mix.sips], [0, 0, 12]);
+  for (const preset of ["gel", "chew", "other-solid"]) {
+    const item = findItem(state, addPreset(state, preset));
+    assert.deepEqual([item.carbs, item.sodium, item.stock], [0, 0, 1], preset);
+  }
+  assert.equal(findItem(state, addPreset(state, "sports-drink")).carbs, 36);
+  assert.equal(itemSummary(state, "bottle-1"), "– ml · 0 g · 0 mg · 12 sips");
+  assert.match(validateConfig({ durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30, concentrationCapPct: 12, rollingWindowMin: 60, targets: createDefaultTargets(60), ...inventoryConfig(state) }).join(" "), /Bottle 1: enter a positive volume/);
+});
+
+test("editors keep carbs, sodium and the count in the same columns, colored like the meters", () => {
+  const state = emptyInventory();
+  const bottle = addPreset(state, "bottle");
+  const gel = addPreset(state, "gel");
+  const salt = addPreset(state, "salt");
+  const rows = (id) => {
+    state.editing = id;
+    const html = renderInventory(state, null);
+    const editor = html.slice(html.indexOf('<div class="pack-editor">'));
+    return [...editor.matchAll(/<div class="pack-fields">([\s\S]*?)<\/div>/g)]
+      .map((match) => [...match[1].matchAll(/data-field="(\w+)"/g)].map((field) => field[1]));
+  };
+  assert.deepEqual(rows(bottle), [["label", "volumeMl"], ["carbs", "sodium", "sips"]]);
+  assert.deepEqual(rows(gel), [["label"], ["carbs", "sodium", "stock"], ["portion", "minGapMin"]]);
+  assert.deepEqual(rows(salt), [["label"], ["sodium", "stock"]]);
+  state.editing = bottle;
+  const html = renderInventory(state, null);
+  assert.match(html, /<label class="nutrient-carbs">Carbs/);
+  assert.match(html, /<label class="nutrient-sodium">Sodium/);
+  assert.match(html, /<label class="nutrient-fluid">Volume/);
+  state.editing = salt;
+  assert.match(renderInventory(state, null), /<label class="nutrient-sodium pack-col-2">Sodium/);
 });

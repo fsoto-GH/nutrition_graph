@@ -11,18 +11,19 @@ export const DEFAULT_VEST_SIP_ML = 30;
 
 /**
  * Presets offered in each group's picker. `make()` returns a fresh item.
- * Drink values are typical 20 oz / 450 ml bottles to start from; riders
- * should check their own labels.
+ * A mix bottle, gels, chews and other solids start blank: their values come
+ * from the rider's own products. Store-bought drinks start from typical
+ * 20 oz / 450 ml bottles; riders should check the label.
  */
 export const PRESETS = {
-  bottle: { group: "bottles", label: "Mix bottle", make: () => ({ label: "", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }) },
+  bottle: { group: "bottles", label: "Mix bottle", make: () => ({ label: "", volumeMl: NaN, carbs: 0, sodium: 0, sips: 12 }) },
   "sports-drink": { group: "bottles", label: "Sports drink", make: () => ({ label: "Sports drink", volumeMl: 591, carbs: 36, sodium: 270, sips: 12 }) },
   soda: { group: "bottles", label: "Soda", make: () => ({ label: "Soda", volumeMl: 591, carbs: 65, sodium: 70, sips: 12 }) },
   juice: { group: "bottles", label: "Juice", make: () => ({ label: "Juice", volumeMl: 450, carbs: 50, sodium: 10, sips: 10 }) },
   water: { group: "bottles", label: "Plain water", make: () => ({ label: "Water", volumeMl: 621, carbs: 0, sodium: 0, sips: 12 }) },
-  gel: { group: "solids", label: "Gels", make: () => ({ label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, minGapMin: 0 }) },
-  chew: { group: "solids", label: "Chews", make: () => ({ label: "Chews", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 0.5, minGapMin: 0 }) },
-  "other-solid": { group: "solids", label: "Other solid", make: () => ({ label: "Other solid", type: "solid", carbs: 30, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
+  gel: { group: "solids", label: "Gels", make: () => ({ label: "Gel", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
+  chew: { group: "solids", label: "Chews", make: () => ({ label: "Chews", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 0.5, minGapMin: 0 }) },
+  "other-solid": { group: "solids", label: "Other solid", make: () => ({ label: "Other solid", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
   vest: { group: "extras", label: "Hydration Vest", make: () => ({ volumeMl: 2000, sipMl: DEFAULT_VEST_SIP_ML }) },
   salt: { group: "extras", label: "Salt tabs", make: () => ({ label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 4, portion: 1, minGapMin: 0 }) },
   "other-sodium": { group: "extras", label: "Other (sodium only)", make: () => ({ label: "Electrolyte", type: "salt", carbs: 0, sodium: 200, stock: 2, portion: 1, minGapMin: 0 }) },
@@ -454,49 +455,72 @@ export function itemSummary(state, id, units = "ml") {
   return `×${f(item.stock)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${portionText(item.portion)}`;
 }
 
-function numberField(id, field, label, value, attrs = 'min="0" step="any"') {
-  return `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(value) ? value : ""}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
+/**
+ * Editors lay fields out in rows of the same four columns, so carbs, sodium
+ * and the count (sips or stock) always sit in the same place. Carbs, sodium
+ * and fluid inputs carry the colors of the carried-vs-needed meters.
+ */
+const fieldRow = (...fields) => `<div class="pack-fields">${fields.join("")}</div>`;
+const NUTRIENT_CLASS = { carbs: "nutrient-carbs", sodium: "nutrient-sodium", volumeMl: "nutrient-fluid", sipMl: "nutrient-fluid" };
+
+function fieldClass(field, extra = "") {
+  const classes = [NUTRIENT_CLASS[field], extra].filter(Boolean).join(" ");
+  return classes ? ` class="${classes}"` : "";
+}
+
+function numberField(id, field, label, value, attrs = 'min="0" step="any"', extra = "") {
+  return `<label${fieldClass(field, extra)}>${label}<input type="number" ${attrs} value="${Number.isFinite(value) ? value : ""}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
 }
 
 function volumeField(id, field, label, ml, units) {
-  return `<label>${label} <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(ml, units)}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
+  return `<label${fieldClass(field)}>${label} <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(ml, units)}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
 }
 
 /** "About 375 ml of vest water after each whole one." */
 export function waterNote(carbs, units = "ml") {
+  if (!(carbs > 0)) return "Enter its carbs to see how much vest water to drink after it.";
   return `About ${formatVolume(waterNeededForCarbs(carbs), units)} of vest water after each whole one.`;
 }
 
 function editor(state, id, units) {
   const item = findItem(state, id);
   const eid = escapeHtml(id);
-  let fields;
+  let rows;
   if (id === "vest") {
-    fields = volumeField(id, "volumeMl", "Capacity", item.volumeMl, units)
-      + volumeField(id, "sipMl", "Reference sip", item.sipMl, units);
+    rows = fieldRow(
+      volumeField(id, "volumeMl", "Capacity", item.volumeMl, units),
+      volumeField(id, "sipMl", "Reference sip", item.sipMl, units),
+    );
   } else if (state.bottles.includes(item)) {
-    fields = `<label class="pack-field-wide">Name <span class="unit">optional, e.g. Sprite; shown in cues</span><input type="text" maxlength="40" placeholder="Bottle ${state.bottles.indexOf(item) + 1}" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`
-      + volumeField(id, "volumeMl", "Volume", item.volumeMl, units)
-      + numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs)
-      + numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium)
-      + numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"');
+    rows = fieldRow(
+      `<label class="pack-field-wide">Name <span class="unit">optional, e.g. Sprite; shown in cues</span><input type="text" maxlength="40" placeholder="Bottle ${state.bottles.indexOf(item) + 1}" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`,
+      volumeField(id, "volumeMl", "Volume", item.volumeMl, units),
+    ) + fieldRow(
+      numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs),
+      numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium),
+      numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"'),
+    );
   } else {
-    const name = `<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`;
+    const name = fieldRow(`<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`);
+    const stock = numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"');
     if (item.type === "salt") {
-      fields = name
-        + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
-        + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"');
+      // No carbs: sodium keeps its column so it lines up with every other item.
+      rows = name + fieldRow(numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium, undefined, "pack-col-2"), stock);
     } else {
-      fields = name
-        + numberField(id, "carbs", 'Carbs <span class="unit">g each</span>', item.carbs)
-        + numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium)
-        + numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"')
-        + `<label>Portion <span class="unit">per cue</span><select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
-        + numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin)
+      rows = name
+        + fieldRow(
+          numberField(id, "carbs", 'Carbs <span class="unit">g each</span>', item.carbs),
+          numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium),
+          stock,
+        )
+        + fieldRow(
+          `<label>Portion <span class="unit">per cue</span><select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`,
+          numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin),
+        )
         + `<p class="pack-note" data-water>${escapeHtml(waterNote(item.carbs, units))}</p>`;
     }
   }
-  return `<div class="pack-editor"><div class="pack-fields">${fields}</div><button type="button" class="text-button" data-action="done" data-id="${eid}">Done</button></div>`;
+  return `<div class="pack-editor">${rows}<button type="button" class="text-button" data-action="done" data-id="${eid}">Done</button></div>`;
 }
 
 function saveButton(state, id, name, saved) {
@@ -593,26 +617,33 @@ const LIBRARY_GROUPS = [["bottle", "Bottles"], ["solid", "Solid fuel"], ["salt",
 
 function savedEditor(item, units, error) {
   const sid = escapeHtml(item.id);
-  const num = (field, label, attrs = 'min="0" step="any"') => `<label>${label}<input type="number" ${attrs} value="${Number.isFinite(item[field]) ? item[field] : ""}" data-saved-field="${field}"></label>`;
-  const name = `<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`;
-  let fields;
+  const num = (field, label, attrs = 'min="0" step="any"', extra = "") => `<label${fieldClass(field, extra)}>${label}<input type="number" ${attrs} value="${Number.isFinite(item[field]) ? item[field] : ""}" data-saved-field="${field}"></label>`;
+  const name = (hint, placeholder = "") => fieldRow(`<label class="pack-field-wide">Name <span class="unit">${hint}</span><input type="text" maxlength="40"${placeholder ? ` placeholder="${placeholder}"` : ""} value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`);
+  const gap = (hint) => num("minGapMin", `Minimum gap <span class="unit">${hint}</span>`);
+  let rows;
   if (item.kind === "bottle") {
-    fields = `<label class="pack-field-wide">Name <span class="unit">optional, e.g. Sprite; shown in cues</span><input type="text" maxlength="40" placeholder="Bottle" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`
-      + `<label>Volume <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(item.volumeMl, units)}" data-shown="${inputValue(item.volumeMl, units)}" data-ml="${item.volumeMl}" data-saved-field="volumeMl"></label>`
-      + num("carbs", 'Carbs <span class="unit">g / bottle</span>')
-      + num("sodium", 'Sodium <span class="unit">mg / bottle</span>')
-      + num("sips", 'Sips <span class="unit">per bottle</span>', 'min="1" max="48" step="1"');
+    rows = fieldRow(
+      `<label class="pack-field-wide">Name <span class="unit">optional, e.g. Sprite; shown in cues</span><input type="text" maxlength="40" placeholder="Bottle" value="${escapeHtml(item.label ?? "")}" data-saved-field="label"></label>`,
+      `<label class="nutrient-fluid">Volume <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(item.volumeMl, units)}" data-shown="${inputValue(item.volumeMl, units)}" data-ml="${item.volumeMl}" data-saved-field="volumeMl"></label>`,
+    ) + fieldRow(
+      num("carbs", 'Carbs <span class="unit">g / bottle</span>'),
+      num("sodium", 'Sodium <span class="unit">mg / bottle</span>'),
+      num("sips", 'Sips <span class="unit">per bottle</span>', 'min="1" max="48" step="1"'),
+    );
   } else if (item.kind === "salt") {
-    fields = name + num("sodium", 'Sodium <span class="unit">mg each</span>') + num("minGapMin", 'Minimum gap <span class="unit">minutes</span>');
+    rows = name("shown in cues")
+      + fieldRow(num("sodium", 'Sodium <span class="unit">mg each</span>', undefined, "pack-col-2"))
+      + fieldRow(gap("minutes"));
   } else {
-    fields = name
-      + num("carbs", 'Carbs <span class="unit">g each</span>')
-      + num("sodium", 'Sodium <span class="unit">mg each</span>')
-      + `<label>Portion <span class="unit">per cue</span><select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`
-      + num("minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>');
+    rows = name("shown in cues")
+      + fieldRow(num("carbs", 'Carbs <span class="unit">g each</span>'), num("sodium", 'Sodium <span class="unit">mg each</span>'))
+      + fieldRow(
+        `<label>Portion <span class="unit">per cue</span><select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`,
+        gap("minutes; 0 uses the general gap"),
+      );
   }
   const problem = error ? `<p class="pack-advice" role="alert">${escapeHtml(error)}</p>` : "";
-  return `<div class="pack-editor" data-saved-form="${sid}"><div class="pack-fields">${fields}</div>${problem}
+  return `<div class="pack-editor" data-saved-form="${sid}">${rows}${problem}
     <div class="pack-editor-actions"><button type="button" class="text-button" data-action="update-saved" data-saved-id="${sid}">Save changes</button><button type="button" class="text-button text-button-quiet" data-action="cancel-saved" data-saved-id="${sid}">Cancel</button></div></div>`;
 }
 
@@ -673,7 +704,7 @@ export function renderInventory(state, needed, units = "ml", ctx = {}) {
       : "";
     return `${notice}<div class="pack-empty-state">
       <h3>Nothing packed yet</h3>
-      <p>Add what you'll carry. Each preset starts with typical values you can edit.</p>
+      <p>Add what you'll carry, then fill in its carbs and sodium from the label.</p>
       ${last}${tiles}
       ${picker("add-any", "Item to add", options)}
     </div>${library}`;
