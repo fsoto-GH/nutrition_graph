@@ -228,6 +228,14 @@ function startingTargetList() {
   return list;
 }
 
+/** The share of sweat sodium to replace, 0–1, or null when the input is invalid. Blank means all of it. */
+function sodiumShare() {
+  const text = byId("sodium-share").value.trim();
+  if (!text) return 1;
+  const pct = Number(text);
+  return Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct / 100 : null;
+}
+
 /**
  * Fluid and sodium per hour from the sweat-test inputs, for whichever the
  * inputs allow: fluid needs a sweat rate, sodium also needs sweat sodium.
@@ -241,7 +249,8 @@ function sweatRates(durationMin) {
   if (!Number.isFinite(sweatMlph) || sweatMlph < 0 || !Number.isFinite(deficitMl) || deficitMl < 0 || !(durationMin > 0)) return {};
   const rates = { fluidMlph: Math.max(0, Math.round(sweatMlph - deficitMl / (durationMin / 60))) };
   const sodiumMgL = Number(sodiumText);
-  if (sodiumText && Number.isFinite(sodiumMgL) && sodiumMgL >= 0) rates.sodiumMgph = Math.round((sweatMlph / 1000) * sodiumMgL);
+  const share = sodiumShare();
+  if (sodiumText && Number.isFinite(sodiumMgL) && sodiumMgL >= 0 && share != null) rates.sodiumMgph = Math.round((sweatMlph / 1000) * sodiumMgL * share);
   return rates;
 }
 
@@ -285,6 +294,10 @@ function applySweatDefaults() {
     if (d[key] == null) continue;
     if (!Number.isFinite(d[key]) || d[key] < 0) throw new Error(`defaults.${key} must be a non-negative number.`);
     byId(id).value = show(d[key]);
+  }
+  if (d.sodiumSharePct != null) {
+    if (!Number.isFinite(d.sodiumSharePct) || d.sodiumSharePct < 0 || d.sodiumSharePct > 100) throw new Error("defaults.sodiumSharePct must be between 0 and 100.");
+    byId("sodium-share").value = String(d.sodiumSharePct);
   }
 }
 
@@ -916,8 +929,13 @@ byId("apply-sweat-estimate").addEventListener("click", () => {
     showStatus("Sweat rate, sweat sodium, and allowed deficit must be non-negative numbers.");
     return;
   }
+  const share = sodiumShare();
+  if (share == null) {
+    showStatus("Sodium replaced must be 0–100%.");
+    return;
+  }
   const fluidMlph = Math.max(0, (sweatRateLph * durationHours - allowedDeficitL) * 1000 / durationHours);
-  const sodiumMgph = sweatRateLph * sweatSodiumMgL;
+  const sodiumMgph = sweatRateLph * sweatSodiumMgL * share;
   for (const row of byId("target-rows").querySelectorAll("tr")) {
     setFluidInput(row.querySelector('[data-rate="fluidMlph"]'), Math.round(fluidMlph));
     row.querySelector('[data-rate="sodiumMgph"]').value = sodiumMgph.toFixed(0);

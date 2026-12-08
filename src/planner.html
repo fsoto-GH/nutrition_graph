@@ -67,8 +67,9 @@
               <label>Sweat rate <span class="unit" id="sweat-rate-unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="0.1" placeholder="Not tested" /></label>
               <label>Sweat sodium <span class="unit">mg / L, optional</span><input id="sweat-sodium" type="number" min="0" step="50" placeholder="Not tested" /></label>
               <label>Allowed fluid deficit <span class="unit" id="allowed-deficit-unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="0.1" placeholder="Optional" /></label>
+              <label>Sodium replaced <span class="unit">% of sweat sodium</span><input id="sodium-share" type="number" min="0" max="100" step="5" value="100" /></label>
             </div>
-            <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium for sodium. Review the hourly curve after applying.</p></div>
+            <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium × sodium replaced for sodium. Review the hourly curve after applying.</p></div>
           </details>
           <details class="advanced-rules absorption-limits">
             <summary>Absorption limits</summary>

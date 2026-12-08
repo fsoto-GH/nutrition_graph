@@ -496,20 +496,23 @@ test("targets start at zero, load from the host or the rider's saved copy, and f
         sweatRateMlph: 1000,
         sweatSodiumMgL: 800,
         allowedDeficitMl: 600,
+        sodiumSharePct: 75,
       },
     });
     shadow = host.shadowRoot;
     assert.equal(shadow.getElementById("save-targets"), null, "embedded hosts own saved targets");
     assert.deepEqual([value(shadow, "concentration-cap"), value(shadow, "rolling-window")], ["10", "90"]);
     assert.deepEqual([value(shadow, "sweat-rate"), value(shadow, "sweat-sodium"), value(shadow, "allowed-deficit")], ["1", "800", "0.6"]);
-    // 1 L/h minus 0.6 L over 3 h = 800 ml/h; 1 L/h × 800 mg/L = 800 mg/h. Hour 3 repeats hour 2.
-    assert.deepEqual(rates(shadow), [[90, 800, 800], [60, 300, 800], [60, 300, 800]]);
+    assert.equal(value(shadow, "sodium-share"), "75");
+    // 1 L/h minus 0.6 L over 3 h = 800 ml/h; 1 L/h × 800 mg/L × 75% = 600 mg/h. Hour 3 repeats hour 2.
+    assert.deepEqual(rates(shadow), [[90, 600, 800], [60, 300, 800], [60, 300, 800]]);
     assert.match(shadow.getElementById("status-message").textContent, /come from your sweat test/);
     planner.destroy();
 
     assert.throws(() => mountPlanner(host, { defaults: { targets: { carbsGph: -1 } } }), /non-negative hourly rates/);
     assert.throws(() => mountPlanner(host, { defaults: { concentrationCapPct: 50 } }), /between 5 and 30/);
     assert.throws(() => mountPlanner(host, { defaults: { sweatRateMlph: -5 } }), /sweatRateMlph/);
+    assert.throws(() => mountPlanner(host, { defaults: { sodiumSharePct: 120 } }), /sodiumSharePct/);
   } finally {
     await server.close();
     window.happyDOM.abort();

@@ -46,9 +46,10 @@ unsupported or malformed document throws rather than silently resetting.
 Hourly targets start at zero. Pass `defaults.targets` (one rates object, or
 one per hour) to start from the rider's own rates; "Reset to defaults" returns
 to them. Pass the rider's sweat test (`sweatRateMlph`, `sweatSodiumMgL`,
-`allowedDeficitMl`) and any fluid or sodium rate left out of
-`defaults.targets` is filled from it: fluid is sweat rate minus the allowed
-deficit spread over the split, sodium is sweat rate × sweat sodium.
+`allowedDeficitMl`, `sodiumSharePct`) and any fluid or sodium rate left out
+of `defaults.targets` is filled from it: fluid is sweat rate minus the allowed
+deficit spread over the split, sodium is sweat rate × sweat sodium × the share
+of it to replace (`sodiumSharePct`, 100 by default).
 `concentrationCapPct` and `rollingWindowMin` set the absorption limits of a
 new plan. Planning stops until at least one target is above zero.
 
@@ -58,7 +59,7 @@ mountPlanner(element, {
   durationMin: 380,
   defaults: {
     targets: { carbsGph: 80 },          // fluid and sodium from the sweat test
-    sweatRateMlph: 900, sweatSodiumMgL: 750, allowedDeficitMl: 500,
+    sweatRateMlph: 900, sweatSodiumMgL: 750, allowedDeficitMl: 500, sodiumSharePct: 80,
     concentrationCapPct: 12, rollingWindowMin: 60,
   },
 });

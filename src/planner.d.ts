@@ -111,6 +111,8 @@ export interface PlannerOptions {
     sweatSodiumMgL?: number;
     /** Fluid loss allowed over the whole split. */
     allowedDeficitMl?: number;
+    /** Share of sweat sodium to replace, 0–100 (default 100). */
+    sodiumSharePct?: number;
     /**
      * What section 02 starts with. Without it, section 02 starts empty.
      * Ignored when `document` is given. A vest is packed when `vestVolumeMl` > 0.
