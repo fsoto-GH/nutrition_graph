@@ -111,6 +111,7 @@ input::placeholder { color: var(--fhs-faint); font: calc(11px * var(--fhs-text-s
 .target-heading { display: flex; align-items: center; justify-content: space-between; margin: 28px 0 10px; padding-top: 19px; border-top: 1px solid var(--fhs-line-soft); }
 .target-heading h3, .item-title h3, .chart-title h3, .schedule-header h3 { margin: 0; font-size: calc(12px * var(--fhs-text-scale)); font-weight: 700; }
 .target-heading p { margin: 4px 0 0; color: var(--fhs-muted); font-size: calc(10px * var(--fhs-text-scale)); }
+.target-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; }
 .text-button { padding: 5px 0; color: var(--fhs-link); background: none; border: 0; font-size: calc(10px * var(--fhs-text-scale)); font-weight: 600; }
 .text-button:hover { text-decoration: underline; }
 .table-wrap { overflow-x: auto; }

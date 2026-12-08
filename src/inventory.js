@@ -604,6 +604,7 @@ function meter(label, carried, needed, unit, amount = (value) => formatAmount(Ma
 export function renderTotals(state, needed, units = "ml") {
   if (isEmpty(state)) return "";
   if (!needed) return `<p class="pack-note">Fix the split and hourly targets above to compare what you carry against them.</p>`;
+  if (!needed.carbs && !needed.sodium && !needed.fluidMl) return `<p class="pack-note">Set your hourly targets in section 01 to compare what you carry against them.</p>`;
   const carried = packedTotals(state);
   const suggestion = sodiumSuggestion(state, needed);
   const advice = suggestion

@@ -138,7 +138,10 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     const host = window.document.createElement("div");
     window.document.body.append(host);
     let changes = 0;
-    const planner = mountPlanner(host, { onChange: () => { changes += 1; } });
+    const planner = mountPlanner(host, {
+      onChange: () => { changes += 1; },
+      defaults: { targets: { carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 } },
+    });
     const root = host.shadowRoot;
     const inventory = root.getElementById("inventory");
     const add = (pickerId, value) => {
@@ -430,6 +433,83 @@ test("saved items and the last setup carry over between plans", async () => {
     assert.deepEqual(reported, [[{ id: "saved-1", kind: "bottle", label: "", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }]]);
     assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "embedded planners leave storage alone");
     planner.destroy();
+  } finally {
+    await server.close();
+    window.happyDOM.abort();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});
+
+test("targets start at zero, load from the host or the rider's saved copy, and fill from a sweat test", async () => {
+  const window = new Window({ url: "http://localhost:5173/" });
+  const previous = {};
+  for (const key of ["window", "document", "HTMLElement", "DOMParser", "AbortController", "Event"]) {
+    previous[key] = globalThis[key];
+    globalThis[key] = window[key];
+  }
+  const server = await createServer({ configFile: false, server: { middlewareMode: true } });
+  try {
+    const { mountPlanner } = await server.ssrLoadModule("/src/planner.js");
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    const rates = (r) => [...r.getElementById("target-rows").querySelectorAll("tr")].map((row) =>
+      ["carbsGph", "sodiumMgph", "fluidMlph"].map((key) => Number(row.querySelector(`[data-rate="${key}"]`).dataset.ml ?? row.querySelector(`[data-rate="${key}"]`).value)));
+    const value = (r, id) => r.getElementById(id).value;
+
+    // No defaults: every hour is zero, planning asks for targets, and the meter does too.
+    let planner = mountPlanner(host, { durationMin: 120 });
+    let shadow = host.shadowRoot;
+    assert.deepEqual(rates(shadow), [[0, 0, 0], [0, 0, 0]]);
+    const pick = shadow.getElementById("add-any");
+    pick.value = "water";
+    shadow.querySelector('[data-action="add"][data-picker="add-any"]').click();
+    assert.match(shadow.getElementById("inventory").textContent, /Set your hourly targets in section 01/);
+    shadow.getElementById("preview-button").click();
+    assert.match(shadow.getElementById("status-message").textContent, /Set your hourly targets in section 01 before planning/);
+
+    // Save as my targets: a fresh standalone planner and Reset start from them.
+    const first = shadow.querySelector('[data-rate="carbsGph"]');
+    first.value = "80";
+    first.dispatchEvent(new window.Event("input", { bubbles: true }));
+    shadow.getElementById("save-targets").click();
+    assert.match(shadow.getElementById("status-message").textContent, /Saved as your targets/);
+    planner.destroy();
+    planner = mountPlanner(host, { durationMin: 120 });
+    shadow = host.shadowRoot;
+    assert.deepEqual(rates(shadow).map((r) => r[0]), [80, 0]);
+    shadow.querySelector('[data-rate="carbsGph"]').value = "10";
+    shadow.getElementById("reset-targets").click();
+    assert.equal(shadow.querySelector('[data-rate="carbsGph"]').value, "80");
+    planner.destroy();
+
+    // Embedded: host rates (flat or hourly) and rules; the sweat test fills what the rates leave out.
+    planner = mountPlanner(host, {
+      embedded: true,
+      durationMin: 180,
+      defaults: {
+        targets: [{ carbsGph: 90 }, { carbsGph: 60, sodiumMgph: 300 }],
+        concentrationCapPct: 10,
+        rollingWindowMin: 90,
+        sweatRateMlph: 1000,
+        sweatSodiumMgL: 800,
+        allowedDeficitMl: 600,
+      },
+    });
+    shadow = host.shadowRoot;
+    assert.equal(shadow.getElementById("save-targets"), null, "embedded hosts own saved targets");
+    assert.deepEqual([value(shadow, "concentration-cap"), value(shadow, "rolling-window")], ["10", "90"]);
+    assert.deepEqual([value(shadow, "sweat-rate"), value(shadow, "sweat-sodium"), value(shadow, "allowed-deficit")], ["1", "800", "0.6"]);
+    // 1 L/h minus 0.6 L over 3 h = 800 ml/h; 1 L/h × 800 mg/L = 800 mg/h. Hour 3 repeats hour 2.
+    assert.deepEqual(rates(shadow), [[90, 800, 800], [60, 300, 800], [60, 300, 800]]);
+    assert.match(shadow.getElementById("status-message").textContent, /come from your sweat test/);
+    planner.destroy();
+
+    assert.throws(() => mountPlanner(host, { defaults: { targets: { carbsGph: -1 } } }), /non-negative hourly rates/);
+    assert.throws(() => mountPlanner(host, { defaults: { concentrationCapPct: 50 } }), /between 5 and 30/);
+    assert.throws(() => mountPlanner(host, { defaults: { sweatRateMlph: -5 } }), /sweatRateMlph/);
   } finally {
     await server.close();
     window.happyDOM.abort();

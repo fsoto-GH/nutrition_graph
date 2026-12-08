@@ -2,7 +2,6 @@ import loadHighs from "highs";
 import highsWasmUrl from "highs/runtime?url";
 import {
   buildGreedySchedule,
-  DEFAULT_TARGET_RATES,
   diagnoseTargets,
   durationsDiffer,
   formatTime,
@@ -200,6 +199,108 @@ function escapeAttribute(value) {
   })[character]);
 }
 
+/* ---------- starting targets ---------- */
+
+const TARGETS_STORAGE_KEY = "fuel-planner-targets";
+const RATE_KEYS = ["carbsGph", "sodiumMgph", "fluidMlph"];
+const SWEAT_FILL_NOTE = "Fluid and sodium targets come from your sweat test. Review each hour before planning.";
+
+/** `defaults.targets`: one rates object, or a list of hourly ones. Any rate may be left out. */
+function validateTargetDefaults(targets) {
+  if (targets == null) return;
+  const list = Array.isArray(targets) ? targets : [targets];
+  if (!list.length || list.some((entry) => !entry || typeof entry !== "object"
+    || RATE_KEYS.some((key) => entry[key] != null && !(Number.isFinite(entry[key]) && entry[key] >= 0)))) {
+    throw new Error("defaults.targets must hold non-negative hourly rates.");
+  }
+}
+
+/** The host's starting rates, else (standalone) the rider's saved ones, else none. */
+function startingTargetList() {
+  const source = options.defaults?.targets ?? (options.embedded ? null : storedJson(TARGETS_STORAGE_KEY));
+  if (source == null) return [];
+  const list = Array.isArray(source) ? source : [source];
+  try {
+    validateTargetDefaults(list);
+  } catch {
+    return []; // A damaged saved copy is ignored; host values were checked at mount.
+  }
+  return list;
+}
+
+/**
+ * Fluid and sodium per hour from the sweat-test inputs, for whichever the
+ * inputs allow: fluid needs a sweat rate, sodium also needs sweat sodium.
+ */
+function sweatRates(durationMin) {
+  const rateText = byId("sweat-rate").value.trim();
+  if (!rateText) return {};
+  const sweatMlph = largeToMl(Number(rateText), units);
+  const deficitMl = largeToMl(Number(byId("allowed-deficit").value || 0), units);
+  const sodiumText = byId("sweat-sodium").value.trim();
+  if (!Number.isFinite(sweatMlph) || sweatMlph < 0 || !Number.isFinite(deficitMl) || deficitMl < 0 || !(durationMin > 0)) return {};
+  const rates = { fluidMlph: Math.max(0, Math.round(sweatMlph - deficitMl / (durationMin / 60))) };
+  const sodiumMgL = Number(sodiumText);
+  if (sodiumText && Number.isFinite(sodiumMgL) && sodiumMgL >= 0) rates.sodiumMgph = Math.round((sweatMlph / 1000) * sodiumMgL);
+  return rates;
+}
+
+/**
+ * Hourly targets a new plan starts with: the starting rates, with any fluid or
+ * sodium they leave out taken from the sweat test, and zero otherwise.
+ */
+function startingTargets(durationMin) {
+  const list = startingTargetList();
+  const sweat = sweatRates(durationMin);
+  let fromSweat = false;
+  const hourly = (list.length ? list : [{}]).map((entry, index) => {
+    const rate = (key) => {
+      if (entry[key] != null) return entry[key];
+      if (sweat[key] != null) {
+        fromSweat = true;
+        return sweat[key];
+      }
+      return 0;
+    };
+    return {
+      startMin: Number.isFinite(entry.startMin) ? entry.startMin : index * 60,
+      endMin: Number.isFinite(entry.endMin) ? entry.endMin : (index + 1) * 60,
+      carbsGph: rate("carbsGph"),
+      sodiumMgph: rate("sodiumMgph"),
+      fluidMlph: rate("fluidMlph"),
+    };
+  });
+  return { segments: rebaseTargets(hourly, durationMin), fromSweat };
+}
+
+/** Sweat-test defaults (canonical units) into the inputs, shown in the display units. */
+function applySweatDefaults() {
+  const d = options.defaults ?? {};
+  const checks = [
+    ["sweatRateMlph", "sweat-rate", (ml) => String(Math.round(mlToLarge(ml, units) * 100) / 100)],
+    ["sweatSodiumMgL", "sweat-sodium", (mg) => String(mg)],
+    ["allowedDeficitMl", "allowed-deficit", (ml) => String(Math.round(mlToLarge(ml, units) * 100) / 100)],
+  ];
+  for (const [key, id, show] of checks) {
+    if (d[key] == null) continue;
+    if (!Number.isFinite(d[key]) || d[key] < 0) throw new Error(`defaults.${key} must be a non-negative number.`);
+    byId(id).value = show(d[key]);
+  }
+}
+
+/** Absorption-limit defaults for a new plan. A saved plan keeps its own. */
+function applyRuleDefaults() {
+  const d = options.defaults ?? {};
+  if (d.concentrationCapPct != null) {
+    if (!Number.isFinite(d.concentrationCapPct) || d.concentrationCapPct < 5 || d.concentrationCapPct > 30) throw new Error("defaults.concentrationCapPct must be between 5 and 30.");
+    byId("concentration-cap").value = String(d.concentrationCapPct);
+  }
+  if (d.rollingWindowMin != null) {
+    if (!Number.isFinite(d.rollingWindowMin) || d.rollingWindowMin < 10 || d.rollingWindowMin > 240) throw new Error("defaults.rollingWindowMin must be between 10 and 240 minutes.");
+    byId("rolling-window").value = String(d.rollingWindowMin);
+  }
+}
+
 function readConfig() {
   if (isEmpty(inventory)) throw new Error("Add what you'll carry in section 02 before planning.");
   const config = {
@@ -212,6 +313,9 @@ function readConfig() {
     targets: readTargetRows(),
     ...inventoryConfig(inventory),
   };
+  if (config.targets.every((target) => !target.carbsGph && !target.sodiumMgph && !target.fluidMlph)) {
+    throw new Error("Set your hourly targets in section 01 before planning.");
+  }
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join(" "));
   return config;
@@ -780,9 +884,21 @@ byId("reset-targets").addEventListener("click", () => {
     showStatus("Enter a split duration between 1 minute and 24 hours before resetting targets.");
     return;
   }
-  renderTargetRows(duration, [DEFAULT_TARGET_RATES]);
+  const { segments, fromSweat } = startingTargets(duration);
+  renderTargetRows(duration, segments);
   markChanged();
   updateTotals();
+  if (fromSweat) showStatus(SWEAT_FILL_NOTE, "success");
+}, listenerOptions);
+
+byId("save-targets").addEventListener("click", () => {
+  const targets = readTargetRows();
+  if (targets.some((target) => ["carbsGph", "sodiumMgph", "fluidMlph"].some((key) => !Number.isFinite(target[key]) || target[key] < 0))) {
+    showStatus("Fix the hourly targets before saving them as yours.");
+    return;
+  }
+  storeJson(TARGETS_STORAGE_KEY, targets);
+  showStatus("Saved as your targets. New plans and “Reset to defaults” start from them.", "success");
 }, listenerOptions);
 
 byId("apply-sweat-estimate").addEventListener("click", () => {
@@ -945,6 +1061,9 @@ try {
     && (!Number.isFinite(requestedDurationMin) || requestedDurationMin < 1 || requestedDurationMin > MAX_DURATION_MIN)) {
     throw new Error("Duration must be between 1 minute and 24 hours.");
   }
+  validateTargetDefaults(options.defaults?.targets);
+  applySweatDefaults();
+  if (options.embedded) byId("save-targets").remove();
   if (options.document) {
     const saved = validatePlanDocument(options.document);
     if (requestedDurationMin != null && durationsDiffer(saved.config.durationMin, requestedDurationMin)) {
@@ -971,7 +1090,10 @@ try {
     if (!Number.isInteger(slot) || slot < 1 || slot > 60 || offset < 0.01 || offset >= slot || gap < 0 || gap > 180) {
       throw new Error("Invalid cadence or spacing defaults.");
     }
-    renderTargetRows(durationMin, [DEFAULT_TARGET_RATES]);
+    applyRuleDefaults();
+    const { segments, fromSweat } = startingTargets(durationMin);
+    renderTargetRows(durationMin, segments);
+    if (fromSweat) showStatus(SWEAT_FILL_NOTE, "success");
     // Section 02 starts empty unless the host supplies a starting inventory.
     if (options.defaults?.inventory) inventory = inventoryFromConfig(options.defaults.inventory);
     renderInventoryArea();

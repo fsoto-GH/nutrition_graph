@@ -6,6 +6,14 @@ export interface NutritionTarget {
   fluidMlph: number;
 }
 
+export interface NutritionTargetRates {
+  startMin?: number;
+  endMin?: number;
+  carbsGph?: number;
+  sodiumMgph?: number;
+  fluidMlph?: number;
+}
+
 export interface NutritionSolid {
   id: string;
   label: string;
@@ -87,6 +95,22 @@ export interface PlannerOptions {
     slotMin?: number;
     offsetMin?: number;
     solidGapMin?: number;
+    /**
+     * Starting hourly rates for a new plan, also used by "Reset to defaults":
+     * one rates object for every hour, or a list (one per hour, re-cut to the
+     * split; later hours repeat the last). Any rate may be left out: fluid and
+     * sodium then come from the sweat test below when it is given, else 0.
+     * Without it every rate starts at 0 (standalone: the rider's saved targets).
+     */
+    targets?: NutritionTargetRates | NutritionTargetRates[];
+    /** Absorption limits for a new plan; a saved plan keeps its own. */
+    concentrationCapPct?: number;
+    rollingWindowMin?: number;
+    /** Sweat test, in millilitres and mg per litre. Fills the Sweat test inputs. */
+    sweatRateMlph?: number;
+    sweatSodiumMgL?: number;
+    /** Fluid loss allowed over the whole split. */
+    allowedDeficitMl?: number;
     /**
      * What section 02 starts with. Without it, section 02 starts empty.
      * Ignored when `document` is given. A vest is packed when `vestVolumeMl` > 0.

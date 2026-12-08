@@ -41,6 +41,32 @@ the inputs have changed or optimization has not succeeded. To reopen a
 plan, pass it as `options.document`; it is rendered without re-solving. An
 unsupported or malformed document throws rather than silently resetting.
 
+### Starting targets
+
+Hourly targets start at zero. Pass `defaults.targets` (one rates object, or
+one per hour) to start from the rider's own rates; "Reset to defaults" returns
+to them. Pass the rider's sweat test (`sweatRateMlph`, `sweatSodiumMgL`,
+`allowedDeficitMl`) and any fluid or sodium rate left out of
+`defaults.targets` is filled from it: fluid is sweat rate minus the allowed
+deficit spread over the split, sodium is sweat rate × sweat sodium.
+`concentrationCapPct` and `rollingWindowMin` set the absorption limits of a
+new plan. Planning stops until at least one target is above zero.
+
+```js
+mountPlanner(element, {
+  embedded: true,
+  durationMin: 380,
+  defaults: {
+    targets: { carbsGph: 80 },          // fluid and sodium from the sweat test
+    sweatRateMlph: 900, sweatSodiumMgL: 750, allowedDeficitMl: 500,
+    concentrationCapPct: 12, rollingWindowMin: 60,
+  },
+});
+```
+
+The standalone planner offers "Save as my targets", kept in `localStorage`;
+new plans and Reset then start from them.
+
 ### What you carry
 
 Section 02 starts empty. Pass `defaults.inventory` (any of `bottles`, `solids`,
