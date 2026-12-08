@@ -34,8 +34,9 @@ overrides behind a disclosure.
 
 An optimized, feasible plan produces a JSON-serializable version 2 document
 with its configuration, events, and pinned solver version. In version 2, each
-bottle carries its own `volumeMl`, `carbs`, `sodium` and `sips`, and bottles are
-drunk in list order; version 1 documents are not read. `getDocument` throws if
+bottle carries its own `volumeMl`, `carbs`, `sodium` and `sips`, plus an optional
+`label` (a sports drink, soda or plain water is just a named bottle), and
+bottles are drunk in list order; version 1 documents are not read. `getDocument` throws if
 the inputs have changed or optimization has not succeeded. To reopen a
 plan, pass it as `options.document`; it is rendered without re-solving. An
 unsupported or malformed document throws rather than silently resetting.

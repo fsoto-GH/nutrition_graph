@@ -375,7 +375,7 @@ test("saved items and the last setup carry over between plans", async () => {
     library().querySelector('[data-saved-id="saved-1"][data-action="edit-saved"]').click();
     savedField("carbs").value = "90";
     library().querySelector('[data-action="update-saved"]').click();
-    assert.deepEqual(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items"))[1], { id: "saved-1", kind: "bottle", volumeMl: 621, carbs: 90, sodium: 1200, sips: 12 });
+    assert.deepEqual(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items"))[1], { id: "saved-1", kind: "bottle", label: "", volumeMl: 621, carbs: 90, sodium: 1200, sips: 12 });
     root.querySelector('[data-units="ml"]').click();
     library().querySelector('[data-action="forget-saved"][data-saved-id="saved-1"]').click();
     click('[data-action="remove"][data-id="bottle-1"]');
@@ -414,7 +414,7 @@ test("saved items and the last setup carry over between plans", async () => {
     planner = mountPlanner(host, { embedded: true, savedItems: [], onSavedItemsChange: (items) => reported.push(items) });
     add("add-any", "bottle");
     star("bottle-1").click();
-    assert.deepEqual(reported, [[{ id: "saved-1", kind: "bottle", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }]]);
+    assert.deepEqual(reported, [[{ id: "saved-1", kind: "bottle", label: "", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }]]);
     assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "embedded planners leave storage alone");
     planner.destroy();
   } finally {

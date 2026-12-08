@@ -186,7 +186,7 @@ test("saved items pack one unit at a time, and bad stored entries are dropped", 
 
   const state = emptyInventory();
   const ids = saved.map((item) => addSaved(state, item));
-  assert.deepEqual(state.bottles, [{ id: ids[0], volumeMl: 500, carbs: 60, sodium: 400, sips: 10 }]);
+  assert.deepEqual(state.bottles, [{ id: ids[0], label: "", volumeMl: 500, carbs: 60, sodium: 400, sips: 10 }]);
   assert.equal(state.salts[0].stock, 1);
   assert.deepEqual({ ...state.solids[0], id: undefined }, { id: undefined, label: "Bar", type: "solid", carbs: 40, sodium: 100, stock: 1, portion: 0.5, minGapMin: 45 });
 
@@ -221,4 +221,36 @@ test("saved items edit in place, report clashes, and import from an export", () 
   ]);
   assert.deepEqual([merged.added, merged.skipped], [2, 1]);
   assert.deepEqual(merged.items.map((item) => [item.id, item.label]), [["saved-1", "Gel"], ["saved-2", "Bar"], ["saved-3", "Gel 2"]]);
+});
+
+test("bottles can be named drinks and keep their number in the drinking order", () => {
+  const state = emptyInventory();
+  const mix = addPreset(state, "bottle");
+  const soda = addPreset(state, "soda");
+  const water = addPreset(state, "water");
+  assert.deepEqual(state.bottles.map((b) => [b.label, b.carbs]), [["", 105], ["Soda", 65], ["Water", 0]]);
+  setField(state, soda, "label", "Sprite");
+  assert.deepEqual([mix, soda, water].map((id) => itemName(state, id)), ["Bottle 1", "Bottle 2 · Sprite", "Bottle 3 · Water"]);
+  moveBottle(state, water, 0);
+  assert.equal(itemName(state, water), "Bottle 1 · Water");
+
+  const config = inventoryConfig(state);
+  assert.deepEqual(config.bottles.map((b) => b.label), [ "Water", undefined, "Sprite"]);
+  assert.ok(!("label" in config.bottles[1]), "unnamed bottles leave the name out of the plan");
+  assert.deepEqual(inventoryFromConfig(config).bottles.map((b) => b.label), ["Water", "", "Sprite"]);
+
+  const html = renderInventory(state, null);
+  for (const preset of ["Mix bottle", "Sports drink", "Soda", "Juice", "Plain water"]) assert.match(html, new RegExp(`>${preset}</option>`));
+
+  // Saved bottles keep their name; two unnamed bottles never clash on name.
+  let saved = saveItem([], state, soda).items;
+  assert.equal(saved[0].label, "Sprite");
+  assert.equal(savedLabel(saved[0], "floz"), "Sprite · 20 fl oz · 65 g · 70 mg");
+  saved = saveItem(saved, state, mix).items;
+  const other = addPreset(state, "bottle");
+  setField(state, other, "carbs", "90");
+  const second = saveItem(saved, state, other);
+  assert.equal(second.renamedFrom, null);
+  assert.equal(second.item.label, "");
+  assert.equal(savedLabel(second.item), "Bottle · 621 ml · 90 g · 1,200 mg");
 });

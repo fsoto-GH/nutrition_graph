@@ -352,3 +352,12 @@ test("look-alike gels with different sodium are scheduled as separate items", as
   }
   assert.ok(solids.some((event) => event.itemId === "gel-2"), "the salted gel helps with the sodium target");
 });
+
+test("named bottles show their name in sip events; unnamed ones stay numbered", () => {
+  const config = makeConfig({ bottles: [bottle(621), { ...bottle(591, 65, 70), label: "Sprite" }] });
+  const events = getBottleEvents(config);
+  assert.equal(events[0].label, "Bottle 1");
+  assert.equal(events[12].label, "Bottle 2 · Sprite");
+  assert.equal(events[12].bottleNumber, 2);
+  assert.match(validateConfig({ ...config, bottles: [{ ...bottle(621), label: 5 }] }).join(" "), /name must be text/);
+});

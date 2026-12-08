@@ -74,6 +74,7 @@ export function validateConfig(config) {
       errors.push(`${name}: settings are missing.`);
       continue;
     }
+    if (bottle.label !== undefined && typeof bottle.label !== "string") errors.push(`${name}: the name must be text.`);
     if (!Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0) errors.push(`${name}: enter a positive volume.`);
     if (!Number.isInteger(bottle.sips) || bottle.sips <= 0) errors.push(`${name}: sips must be a positive whole number.`);
     if (!Number.isFinite(bottle.carbs) || bottle.carbs < 0 || !Number.isFinite(bottle.sodium) || bottle.sodium < 0) errors.push(`${name}: nutrients must be non-negative numbers.`);
@@ -92,8 +93,10 @@ export function validateConfig(config) {
   return errors;
 }
 
-function bottleLabel(bottle, index) {
-  return typeof bottle?.label === "string" && bottle.label ? bottle.label : `Bottle ${index + 1}`;
+/** "Bottle 2", or "Bottle 2 · Sprite" for a named bottle. Bottles keep their number: they're drunk in order. */
+export function bottleLabel(bottle, index) {
+  const name = typeof bottle?.label === "string" ? bottle.label.trim() : "";
+  return name ? `Bottle ${index + 1} · ${name}` : `Bottle ${index + 1}`;
 }
 
 /**
@@ -109,7 +112,7 @@ export function getBottleEvents(config) {
       events.push({
         tMin: slot * config.slotMin,
         itemId: "bottle",
-        label: `Bottle ${index + 1}`,
+        label: bottleLabel(bottle, index),
         kind: "sip",
         qty: 1,
         carbs: bottle.carbs / bottle.sips,

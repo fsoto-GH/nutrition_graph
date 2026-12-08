@@ -21,6 +21,7 @@ export interface NutritionSolid {
 /** One bottle. Bottles are drunk in list order, one sip per sip slot. */
 export interface NutritionBottle {
   id?: string;
+  /** What's in it, e.g. "Sprite". Cues read "Bottle 2 · Sprite sip"; unnamed bottles read "Bottle 2". */
   label?: string;
   volumeMl: number;
   /** Grams of carbohydrate in the whole bottle. */
@@ -36,7 +37,7 @@ export interface NutritionBottle {
  * packed (it is added with a stock of 1). The vest is never saved.
  */
 export type NutritionSavedItem =
-  | { id: string; kind: "bottle"; volumeMl: number; carbs: number; sodium: number; sips: number }
+  | { id: string; kind: "bottle"; label?: string; volumeMl: number; carbs: number; sodium: number; sips: number }
   | { id: string; kind: "solid"; label: string; carbs: number; sodium: number; portion: 1 | 0.5; minGapMin: number }
   | { id: string; kind: "salt"; label: string; sodium: number; minGapMin: number };
 

@@ -338,14 +338,15 @@ function formatChartValue(value) {
 
 function renderFuelTimeline(config, events) {
   const slotCount = Math.ceil(config.durationMin / config.slotMin);
-  const bottleSlot = new Map(events.filter((event) => event.itemId === "bottle").map((event) => [Math.floor(event.tMin / config.slotMin), event.bottleNumber]));
+  const bottleSlot = new Map(events.filter((event) => event.itemId === "bottle").map((event) => [Math.floor(event.tMin / config.slotMin), event]));
   byId("fuel-timeline").style.minWidth = `${Math.max(720, slotCount * 32) + 96}px`;
   byId("timeline-end").textContent = formatTime(config.durationMin);
   byId("bottle-lane").innerHTML = Array.from({ length: slotCount }, (_, slot) => {
-    const bottle = bottleSlot.get(slot);
+    const sip = bottleSlot.get(slot);
+    const bottle = sip?.bottleNumber;
     const label = bottle ? `B${bottle}` : "";
     const minutes = Math.min(config.slotMin, config.durationMin - slot * config.slotMin);
-    const title = `${formatTime(slot * config.slotMin)} · ${bottle ? `Bottle ${bottle} sip` : "No bottle sip"}`;
+    const title = `${formatTime(slot * config.slotMin)} · ${sip ? sipCue(sip) : "No bottle sip"}`;
     return `<span class="bottle-segment ${bottle ? `bottle-${((bottle - 1) % 3) + 1}` : "bottle-empty"}" style="width:${minutes / config.durationMin * 100}%" title="${escapeAttribute(title)}">${label}</span>`;
   }).join("");
   const solids = events.filter((event) => event.kind === "solid").sort((a, b) => a.tMin - b.tMin);
@@ -356,8 +357,13 @@ function renderFuelTimeline(config, events) {
   }).join("") : '<span class="timeline-empty">No gels or chews scheduled</span>';
 }
 
+/** "Bottle 2 sip" or "Bottle 2 · Sprite sip". Plans saved before bottles had names carry "Bottle N". */
+function sipCue(event) {
+  return `${event.label || `Bottle ${event.bottleNumber}`} sip`;
+}
+
 function eventCue(event) {
-  if (event.kind === "sip") return `Bottle ${event.bottleNumber} sip`;
+  if (event.kind === "sip") return escapeHtml(sipCue(event));
   if (event.kind === "water") return `Vest water ${formatVolume(event.fluid * event.qty, units)}`;
   if (event.kind === "salt") return `${escapeHtml(event.label)}${event.qty > 1 ? ` ×${event.qty}` : ""}`;
   return `<span class="cue-solid">${escapeHtml(event.label)}${event.qty > 1 ? ` ×${event.qty}` : ""}</span>`;
@@ -871,7 +877,7 @@ function cueText() {
   for (const event of [...currentEvents].sort((a, b) => a.tMin - b.tMin)) {
     const key = formatTime(event.tMin);
     if (!cues.has(key)) cues.set(key, []);
-    const line = event.kind === "sip" ? `Bottle ${event.bottleNumber} sip`
+    const line = event.kind === "sip" ? sipCue(event)
       : event.kind === "water" ? `Vest water: ${formatVolume(event.fluid * event.qty, units)}`
         : `${event.label}${event.qty > 1 ? ` ×${event.qty}` : ""}`;
     cues.get(key).push(line);
