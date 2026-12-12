@@ -356,6 +356,7 @@ test("saved items and the last setup carry over between plans", async () => {
     assert.equal(inventory().querySelector('[data-id="solid-1"] [data-name]').textContent, "Gel 2");
     add("add-solids", "saved:saved-1");
     assert.equal(inventory().querySelectorAll('[data-list="solids"] .pack-row').length, 2);
+    assert.ok(!inventory().querySelector('[data-id="solid-2"]').classList.contains("is-editing"), "a saved item is added closed");
     assert.match(inventory().querySelector('[data-id="solid-2"] [data-summary]').textContent, /^×1 · 45 g · 100 mg/);
     star("solid-2").click();
     assert.equal(JSON.parse(window.localStorage.getItem("fuel-planner-saved-items")).length, 1, "★ forgets the saved item");
@@ -423,6 +424,7 @@ test("saved items and the last setup carry over between plans", async () => {
     planner = mountPlanner(host, { embedded: true, savedItems: [{ kind: "salt", label: "Tab", sodium: 300, minGapMin: 0 }] });
     assert.doesNotMatch(inventory().textContent, /Load last setup/);
     inventory().querySelector('[data-action="add-saved"]').click();
+    assert.ok(!inventory().querySelector('[data-id="sodium-1"]').classList.contains("is-editing"), "a saved item is added closed");
     assert.equal(star("sodium-1"), null);
     planner.destroy();
     const reported = [];
@@ -507,6 +509,18 @@ test("targets start at zero, load from the host or the rider's saved copy, and f
     // 1 L/h minus 0.6 L over 3 h = 800 ml/h; 1 L/h × 800 mg/L × 75% = 600 mg/h. Hour 3 repeats hour 2.
     assert.deepEqual(rates(shadow), [[90, 600, 800], [60, 300, 800], [60, 300, 800]]);
     assert.match(shadow.getElementById("status-message").textContent, /come from your sweat test/);
+    planner.destroy();
+
+    // Host values off the inputs' old step grid must not block Optimize from the closed sections.
+    planner = mountPlanner(host, {
+      embedded: true,
+      durationMin: 180,
+      defaults: { concentrationCapPct: 11.2, rollingWindowMin: 45, sweatRateMlph: 1234, sweatSodiumMgL: 875, allowedDeficitMl: 250, sodiumSharePct: 83 },
+    });
+    shadow = host.shadowRoot;
+    for (const id of ["concentration-cap", "rolling-window", "sweat-rate", "sweat-sodium", "allowed-deficit", "sodium-share"]) {
+      assert.ok(shadow.getElementById(id).checkValidity(), `${id} accepts ${value(shadow, id)}`);
+    }
     planner.destroy();
 
     assert.throws(() => mountPlanner(host, { defaults: { targets: { carbsGph: -1 } } }), /non-negative hourly rates/);

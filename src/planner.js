@@ -708,8 +708,13 @@ byId("inventory").addEventListener("click", (event) => {
       : byId("inventory").querySelector(`#${button.dataset.picker}`)?.value;
     const newId = value ? packItem(value) : null;
     if (!newId) return;
-    inventory.editing = newId;
-    inventoryChanged(`[data-id="${cssId(newId)}"][data-field]`);
+    // A saved item is already set up: add it closed. Only a fresh item opens for editing.
+    if (value.startsWith("saved:")) {
+      inventoryChanged(`button[data-action="edit"][data-id="${cssId(newId)}"]`);
+    } else {
+      inventory.editing = newId;
+      inventoryChanged(`[data-id="${cssId(newId)}"][data-field]`);
+    }
   } else if (action === "load-last") {
     const stored = lastSetup();
     if (!stored) return;
