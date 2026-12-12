@@ -4,7 +4,9 @@ import {
   buildGreedySchedule,
   diagnoseTargets,
   durationsDiffer,
+  formatDuration,
   formatTime,
+  fuelEnd,
   MAX_DURATION_MIN,
   rebaseConfig,
   rebaseTargets,
@@ -514,6 +516,9 @@ function renderFeasible(result, config, mode) {
   byId("diagnostics").hidden = warnings.length === 0;
   byId("diagnostics").innerHTML = warnings.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
   renderSummary(summary, result.solveMs, mode);
+  const endNote = fuelEndNote(config, result.events);
+  byId("fuel-end").hidden = !endNote;
+  byId("fuel-end").textContent = endNote;
   renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "var(--fhs-carbs)");
   renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "var(--fhs-sodium)");
   renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "var(--fhs-fluid)", (ml) => toDisplay(ml, units));
@@ -526,6 +531,28 @@ function renderFeasible(result, config, mode) {
 
 function formatFluid(ml) {
   return formatVolume(ml, units);
+}
+
+/** "Carbs and sodium end at 5:10: the last 1 h 9 min is water only. Not used: Carb Dope ×1." Empty when there's nothing to say. */
+function fuelEndNote(config, events) {
+  const { lastCarbMin, lastSodiumMin, unused, bottlesLeft, vestLeftMl } = fuelEnd(config, events);
+  const parts = [];
+  const times = [lastCarbMin, lastSodiumMin].filter((t) => t != null);
+  if (times.length) {
+    const tail = config.durationMin - Math.max(...times);
+    const ends = lastCarbMin === lastSodiumMin
+      ? `Carbs and sodium end at ${formatTime(lastCarbMin)}`
+      : [lastCarbMin != null && `carbs end at ${formatTime(lastCarbMin)}`, lastSodiumMin != null && `sodium at ${formatTime(lastSodiumMin)}`].filter(Boolean).join(" and ").replace(/^./, (c) => c.toUpperCase());
+    // A sip or gel covers the cadence after it; only a longer tail is time on water alone.
+    parts.push(tail > config.slotMin ? `${ends}: the last ${formatDuration(tail)} is water only.` : `${ends}, within one sip of the finish.`);
+  }
+  const left = [
+    ...(vestLeftMl > 0 ? [`${formatVolume(vestLeftMl, units)} vest water`] : []),
+    ...bottlesLeft.map((bottle) => `${bottle.sipsLeft === bottle.sips ? "all" : `${bottle.sipsLeft} of ${bottle.sips}`} sips of ${bottle.label} (${formatVolume(bottle.ml, units)})`),
+    ...unused.map((item) => `${item.label} ×${item.count}`),
+  ];
+  parts.push(left.length ? `Left over at the end: ${left.join(", ")}.` : "Everything packed gets used.");
+  return parts.join(" ");
 }
 
 function setBusy(isBusy) {
@@ -543,7 +570,10 @@ function neededNow() {
     const targets = readTargetRows();
     if (!(durationMin > 0) || !targets.length) return null;
     const needed = neededTotals(targets, durationMin);
-    return Object.values(needed).every(Number.isFinite) ? needed : null;
+    if (!Object.values(needed).every(Number.isFinite)) return null;
+    // Bottle sips take one slot each: the meter warns when they don't all fit.
+    const slotMin = Number(byId("slot").value);
+    return Number.isInteger(slotMin) && slotMin > 0 ? { ...needed, durationMin, slotMin } : needed;
   } catch {
     return null;
   }

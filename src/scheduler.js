@@ -192,13 +192,43 @@ export function diagnoseTargets(config, { formatFluid = formatMl } = {}) {
       message: `The ${config.concentrationCapPct}% concentration cap is binding: ${Math.round(targets.carbs)} g carbs require about ${formatFluid(requiredFluid)}, but only ${formatFluid(capacity.totalFluid)} is available.`,
     });
   }
+  // Capacity counts only the sips that fit; say so when that's why a target falls short.
+  const slotLimit = issues.length ? bottleSlotLimit(config, { formatFluid }) : null;
+  if (slotLimit) issues.push({ code: "bottle-slots", message: slotLimit });
   return { issues, targets, capacity };
+}
+
+export const formatDuration = (min) => {
+  const hours = Math.floor(min / 60);
+  const rest = Math.round(min - hours * 60);
+  return hours && rest ? `${hours} h ${rest} min` : hours ? `${hours} h` : `${rest} min`;
+};
+
+/** Why some bottle sips are never drunk: one sip per slot, and the bottles hold more sips than the split has slots. Null when all fit. */
+export function bottleSlotLimit(config, { formatFluid = formatMl } = {}) {
+  const slotCount = Math.ceil(config.durationMin / config.slotMin);
+  const totalSips = config.bottles.reduce((sum, bottle) => sum + bottle.sips, 0);
+  if (totalSips <= slotCount) return null;
+  let left = slotCount;
+  const cut = [];
+  const lost = { carbs: 0, sodium: 0, fluid: 0 };
+  for (const [index, bottle] of config.bottles.entries()) {
+    const drunk = Math.min(bottle.sips, left);
+    left -= drunk;
+    if (drunk === bottle.sips) continue;
+    const share = (bottle.sips - drunk) / bottle.sips;
+    lost.carbs += bottle.carbs * share;
+    lost.sodium += bottle.sodium * share;
+    lost.fluid += bottle.volumeMl * share;
+    cut.push(drunk ? `${bottleLabel(bottle, index)} gets ${drunk} of its ${bottle.sips} sips` : `${bottleLabel(bottle, index)} gets none`);
+  }
+  return `Only ${slotCount} sips fit in ${formatDuration(config.durationMin)} at one sip every ${config.slotMin} min, but the bottles hold ${totalSips}. ${cut.join("; ")}, so ${Math.round(lost.carbs)} g carbs, ${Math.round(lost.sodium).toLocaleString()} mg sodium and ${formatFluid(lost.fluid)} are never drunk. Give bottles fewer sips, shorten the sip cadence, or pack fewer bottles.`;
 }
 
 /** Minutes after a solid within which its water must be drunk. */
 export const WATER_WINDOW_MIN = 20;
-/** Most vest sips the greedy planner assigns to one solid in one sip slot. */
-const MAX_VEST_SIPS_PER_SLOT = 16;
+/** Most vest sips (of the reference size) either planner schedules in one sip slot. */
+export const MAX_VEST_SIPS_PER_SLOT = 16;
 
 /** Sip-slot indices that can carry a solid's water: from the solid to the end of its window or the split. */
 function waterSlotRange(config, solidMin) {
@@ -219,7 +249,10 @@ export function buildGreedySchedule(config, { formatFluid = formatMl } = {}) {
   const errors = validateConfig(config);
   if (errors.length) throw new Error(errors.join(" "));
 
-  const events = getBottleEvents(config);
+  // Sips spread evenly over the split, in order, so the drinks last to the end.
+  const sips = getBottleEvents(config);
+  const sipSlotCount = Math.ceil(config.durationMin / config.slotMin);
+  const events = sips.map((sip, k) => ({ ...sip, tMin: Math.floor((k * sipSlotCount) / sips.length) * config.slotMin }));
   const inventory = Object.fromEntries(config.solids.map((item) => [item.id, item.stock]));
   const slotCount = Math.ceil(config.durationMin / config.slotMin);
   const solidSlots = [];
@@ -322,6 +355,32 @@ export function eventOrder(event) {
   if (event.kind === "sip") return 0;
   if (event.kind === "water") return 1;
   return 2;
+}
+
+/**
+ * When a schedule's last carbs and last sodium come, and what it leaves
+ * unused: gels, chews and salt (`unused`), bottle sips never drunk
+ * (`bottlesLeft`) and vest water (`vestLeftMl`). Times are null when the
+ * plan has none of that nutrient.
+ */
+export function fuelEnd(config, events) {
+  const last = (key) => events.reduce((max, event) => (event[key] * event.qty > 0 && event.tMin > (max ?? -1) ? event.tMin : max), null);
+  const unused = config.solids
+    .map((item) => {
+      const used = events.filter((event) => event.itemId === item.id).reduce((sum, event) => sum + event.qty * item.portion, 0);
+      return { label: item.label, count: Math.round((item.stock - used) * 2) / 2 };
+    })
+    .filter((item) => item.count > 0);
+  const bottlesLeft = config.bottles
+    .map((bottle, index) => {
+      const drunk = events.filter((event) => event.kind === "sip" && event.bottleNumber === index + 1).reduce((sum, event) => sum + event.qty, 0);
+      const sipsLeft = bottle.sips - drunk;
+      return { label: bottleLabel(bottle, index), sipsLeft, sips: bottle.sips, ml: (bottle.volumeMl * sipsLeft) / bottle.sips };
+    })
+    .filter((bottle) => bottle.sipsLeft > 0);
+  const vestDrunk = events.filter((event) => event.kind === "water").reduce((sum, event) => sum + event.fluid * event.qty, 0);
+  const vestLeftMl = Math.max(0, config.vestVolumeMl - vestDrunk);
+  return { lastCarbMin: last("carbs"), lastSodiumMin: last("sodium"), unused, bottlesLeft, vestLeftMl: vestLeftMl < 0.5 ? 0 : vestLeftMl };
 }
 
 export function summarizeSchedule(config, events) {

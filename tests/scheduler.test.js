@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import loadHighs from "highs";
 import {
+  bottleSlotLimit,
   buildGreedySchedule,
   createDefaultTargets,
   diagnoseTargets,
+  formatDuration,
+  fuelEnd,
   getBottleEvents,
   rebaseConfig,
   rebaseTargets,
@@ -227,6 +230,66 @@ test("unreachable sodium targets are reported with available inventory", () => {
   const diagnosis = diagnoseTargets(config);
 
   assert.ok(diagnosis.issues.some((issue) => issue.code === "sodium-capacity" && issue.message.includes("6,000 mg")));
+});
+
+test("a carb shortfall from sips that don't fit names the bottles cut short", () => {
+  // 48 sips but only 38 slots: bottle 4 gets 2 of 12, so 50 of its 60 g are never drunk.
+  const durationMin = 375;
+  const config = makeConfig({
+    durationMin,
+    bottles: [bottle(710, 120, 1300), bottle(621, 120, 1300), bottle(621, 120, 1300), { label: "Mix", ...bottle(710, 60, 900) }],
+    vestVolumeMl: 3000,
+    targets: createDefaultTargets(durationMin, { carbsGph: 442 / 6.25, sodiumMgph: 0, fluidMlph: 0 }),
+    solids: [{ id: "pf60", label: "PF60", type: "solid", carbs: 60, sodium: 0, stock: 1, portion: 1, waterNeededMl: 0, minGapMin: 0 }],
+  });
+  const { issues } = diagnoseTargets(config);
+  assert.ok(issues.some((issue) => issue.code === "carb-capacity" && issue.message.includes("430 g available")));
+  const slots = issues.find((issue) => issue.code === "bottle-slots");
+  assert.equal(
+    slots?.message,
+    "Only 38 sips fit in 6 h 15 min at one sip every 10 min, but the bottles hold 48. Bottle 4 · Mix gets 2 of its 12 sips, so 50 g carbs, 750 mg sodium and 592 ml are never drunk. Give bottles fewer sips, shorten the sip cadence, or pack fewer bottles.",
+  );
+  assert.equal(bottleSlotLimit({ ...config, bottles: config.bottles.slice(0, 3) }), null, "all sips fit");
+  assert.ok(!diagnoseTargets({ ...config, targets: createDefaultTargets(durationMin, { carbsGph: 60, sodiumMgph: 0, fluidMlph: 0 }) }).issues.length, "no note when targets are met");
+});
+
+test("fuelEnd reports when carbs and sodium run out and what stock is left", async () => {
+  // 32 sips in a 379 min split's 38 slots: spread out, the drinks last to 6:10.
+  const durationMin = 379;
+  const config = makeConfig({
+    durationMin,
+    bottles: [{ label: "Orange Fanta", ...bottle(591, 74, 80, 5) }, bottle(709.76, 120, 1300, 9), bottle(621, 120, 1300, 9), bottle(621, 120, 1300, 9)],
+    targets: createDefaultTargets(durationMin, { carbsGph: 70, sodiumMgph: 612, fluidMlph: 702 }),
+    solids: [{ id: "dope", label: "Carb Dope", type: "solid", carbs: 45, sodium: 15, stock: 1, portion: 1, waterNeededMl: 375, minGapMin: 0 }],
+  });
+  const result = optimizeSchedule(config, await loadHighs());
+  const end = fuelEnd(config, result.events);
+  assert.equal(end.lastCarbMin, 370);
+  assert.equal(end.lastSodiumMin, 370);
+  // Every sip is drunk, one per slot, bottles in order.
+  const sips = result.events.filter((event) => event.kind === "sip");
+  assert.equal(sips.length, 32);
+  assert.ok(sips.every((sip, k) => k === 0 || (sip.tMin > sips[k - 1].tMin && sip.bottleNumber >= sips[k - 1].bottleNumber)));
+  assert.ok(sips.every((sip) => sip.tMin % 10 === 0 && sip.tMin < durationMin));
+  // Vest water comes in whole reference sips, never a 2 ml dribble.
+  const vest = result.events.filter((event) => event.kind === "water");
+  assert.ok(vest.length > 0);
+  assert.ok(vest.every((event) => event.fluid === config.vestSipMl && Number.isInteger(event.qty) && event.qty >= 1 && event.qty <= 16), JSON.stringify(vest));
+  const eaten = result.events.filter((event) => event.itemId === "dope").reduce((sum, event) => sum + event.qty, 0);
+  assert.deepEqual(end.unused, eaten ? [] : [{ label: "Carb Dope", count: 1 }]);
+  // Every sip fits, so no bottle is left; the vest keeps what wasn't drunk.
+  assert.deepEqual(end.bottlesLeft, []);
+  const vestDrunk = result.events.filter((event) => event.kind === "water").reduce((sum, event) => sum + event.fluid * event.qty, 0);
+  assert.equal(end.vestLeftMl, config.vestVolumeMl - vestDrunk);
+  // Nothing drunk: every bottle and all the vest water are left.
+  assert.deepEqual(fuelEnd({ ...config, solids: [] }, []), {
+    lastCarbMin: null,
+    lastSodiumMin: null,
+    unused: [],
+    bottlesLeft: config.bottles.map((bottle, index) => ({ label: index === 0 ? "Bottle 1 · Orange Fanta" : `Bottle ${index + 1}`, sipsLeft: bottle.sips, sips: bottle.sips, ml: bottle.volumeMl })),
+    vestLeftMl: config.vestVolumeMl,
+  });
+  assert.equal(formatDuration(69), "1 h 9 min");
 });
 
 test("T5 reports when the concentration cap exceeds available fluid", async () => {

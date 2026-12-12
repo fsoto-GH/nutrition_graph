@@ -275,6 +275,7 @@ test("one units switch converts every volume without changing the plan", async (
     assert.equal(fluid().value, "22.3");
     assert.match(summary(), /^21 fl oz/);
     assert.match(root.getElementById("summary").textContent, /fl oz/);
+    assert.ok(!root.getElementById("fuel-end").hidden && root.getElementById("fuel-end").textContent, "the fuel-end note shows");
     assert.match(root.getElementById("cue-strip").textContent, /Vest water 1 fl oz/);
     root.getElementById("copy-alerts").click();
     await new Promise((resolve) => setTimeout(resolve, 0));

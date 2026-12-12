@@ -1,4 +1,4 @@
-import { bottleLabel, targetCumulative, waterNeededForCarbs } from "./scheduler.js";
+import { bottleLabel, bottleSlotLimit, MAX_VEST_SIPS_PER_SLOT, targetCumulative, waterNeededForCarbs } from "./scheduler.js";
 import { formatVolume, formatVolumeNumber, fromDisplay, inputValue, volumeUnit } from "./units.js";
 
 /**
@@ -490,7 +490,7 @@ function editor(state, id, units) {
     rows = fieldRow(
       volumeField(id, "volumeMl", "Capacity", item.volumeMl, units),
       volumeField(id, "sipMl", "Reference sip", item.sipMl, units),
-    );
+    ) + `<p class="pack-note">Vest water is planned in whole sips of this size, up to ${MAX_VEST_SIPS_PER_SLOT} at a time.</p>`;
   } else if (state.bottles.includes(item)) {
     rows = fieldRow(
       `<label class="pack-field-wide">Name <span class="unit">optional, e.g. Sprite; shown in cues</span><input type="text" maxlength="40" placeholder="Bottle ${state.bottles.indexOf(item) + 1}" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`,
@@ -610,8 +610,13 @@ export function renderTotals(state, needed, units = "ml") {
   const advice = suggestion
     ? `<p class="pack-advice">${formatAmount(Math.round(suggestion.shortMg))} mg short on sodium. ${suggestion.tabs} × ${formatAmount(suggestion.perTabMg)} mg salt tab${suggestion.tabs === 1 ? "" : "s"} would cover it. <button type="button" class="text-button" data-action="add-sodium">${suggestion.itemId ? "Add to stock" : "Add salt tabs"}</button></p>`
     : "";
+  const bottles = state.bottles.map((b) => ({ label: b.label, sips: num(b.sips), carbs: num(b.carbs), sodium: num(b.sodium), volumeMl: num(b.volumeMl) }));
+  const slotLimit = needed.slotMin && bottles.every((b) => Number.isInteger(b.sips) && b.sips > 0)
+    ? bottleSlotLimit({ durationMin: needed.durationMin, slotMin: needed.slotMin, bottles }, { formatFluid: (ml) => formatVolume(ml, units) })
+    : null;
+  const slotAdvice = slotLimit ? `<p class="pack-advice">${escapeHtml(slotLimit)}</p>` : "";
   return `<h3>Carried vs needed for the split</h3>
-    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${advice}`;
+    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${slotAdvice}${advice}`;
 }
 
 const LIBRARY_GROUPS = [["bottle", "Bottles"], ["solid", "Solid fuel"], ["salt", "Sodium"]];

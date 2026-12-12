@@ -70,6 +70,7 @@
               <label>Sodium replaced <span class="unit">% of sweat sodium</span><input id="sodium-share" type="number" min="0" max="100" step="any" value="100" /></label>
             </div>
             <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium × sodium replaced for sodium. Review the hourly curve after applying.</p></div>
+            <p class="rule-note">The allowed deficit is for this split only, spread evenly over its hours. A ride with several splits allows it again in each one. Example: 1.0 L/h sweat and a 0.6 L deficit over a 3 h split give 1000 − 600 ÷ 3 = 800 ml/h; three such splits end about 1.8 L down.</p>
           </details>
           <details class="advanced-rules absorption-limits">
             <summary>Absorption limits</summary>
@@ -106,6 +107,7 @@
         </div>
         <div id="diagnostics" class="diagnostics" hidden></div>
         <div id="summary" class="summary-grid"></div>
+        <p id="fuel-end" class="fuel-end" hidden></p>
         <div class="chart-grid">
           <article class="chart-card"><div class="chart-title"><h3>Carbohydrates</h3><span>grams</span></div><div id="chart-carbs"></div></article>
           <article class="chart-card"><div class="chart-title"><h3>Sodium</h3><span>milligrams</span></div><div id="chart-sodium"></div></article>

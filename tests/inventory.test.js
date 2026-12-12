@@ -26,6 +26,7 @@ import {
   packedTotals,
   removeItem,
   renderInventory,
+  renderTotals,
   setField,
   sodiumSuggestion,
 } from "../src/inventory.js";
@@ -38,6 +39,16 @@ function pack(state, preset, values = {}) {
   for (const [field, value] of Object.entries(values)) setField(state, id, field, value);
   return id;
 }
+
+test("the carried meter warns when the bottles hold more sips than the split has slots", () => {
+  const state = emptyInventory();
+  for (let i = 0; i < 3; i += 1) pack(state, "bottle", { ...MIX, sips: "12" });
+  const needed = { carbs: 300, sodium: 0, fluidMl: 0 };
+  const html = renderTotals(state, { ...needed, durationMin: 300, slotMin: 10 });
+  assert.match(html, /Only 30 sips fit in 5 h at one sip every 10 min, but the bottles hold 36\. Bottle 3 gets 6 of its 12 sips/);
+  assert.doesNotMatch(renderTotals(state, { ...needed, durationMin: 360, slotMin: 10 }), /sips fit/);
+  assert.doesNotMatch(renderTotals(state, needed), /sips fit/, "no note without a sip cadence");
+});
 
 test("presets land in their group with unique ids, and the vest is added once", () => {
   const state = emptyInventory();
