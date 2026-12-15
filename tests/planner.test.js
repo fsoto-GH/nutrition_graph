@@ -157,10 +157,11 @@ test("section 02 starts empty and builds an inventory the planner can use", asyn
     assert.match(inventory.textContent, /Nothing packed yet/);
     const setup = root.querySelector(".setup-panel");
     const disclosures = [...setup.querySelectorAll("details.advanced-rules")];
-    assert.deepEqual(disclosures.map((d) => d.querySelector("summary").textContent), ["Sweat test", "Absorption limits"]);
+    assert.deepEqual(disclosures.map((d) => d.querySelector("summary").textContent), ["Sweat test", "Made up at the stop", "Absorption limits"]);
     assert.ok(disclosures.every((d) => !d.open), "rules start collapsed");
     assert.ok(disclosures[0].querySelector("#sweat-rate") && disclosures[0].querySelector("#apply-sweat-estimate"));
-    assert.ok(disclosures[1].querySelector("#concentration-cap") && disclosures[1].querySelector("#rolling-window"));
+    assert.ok(disclosures[1].querySelector("#make-up-carbs") && disclosures[1].querySelector("#make-up-fluid"));
+    assert.ok(disclosures[2].querySelector("#concentration-cap") && disclosures[2].querySelector("#rolling-window"));
     assert.equal(root.querySelector(".inventory-panel details.advanced-rules"), null, "the rules left section 02");
     root.getElementById("preview-button").click();
     assert.match(root.getElementById("status-message").textContent, /Add what you'll carry/);
@@ -253,6 +254,7 @@ test("one units switch converts every volume without changing the plan", async (
       concentrationCapPct: 12, rollingWindowMin: 60,
       targets: [{ startMin: 0, endMin: 60, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }],
       solids: [{ id: "gel", label: "Gel", type: "solid", carbs: 45, sodium: 0, stock: 3, portion: 1, waterNeededMl: 375, minGapMin: 30 }],
+      makeUpAtStop: { carbs: 20, sodium: 0, fluidMl: 591.47 },
     };
     const saved = createPlanDocument(config, {
       status: "feasible",
@@ -273,6 +275,12 @@ test("one units switch converts every volume without changing the plan", async (
     assert.equal(root.querySelector('[data-units="floz"]').getAttribute("aria-pressed"), "true");
     assert.equal(root.getElementById("fluid-rate-unit").textContent, "fl oz/h");
     assert.equal(fluid().value, "22.3");
+    assert.ok(root.getElementById("make-up-rules").open, "a saved make-up amount opens its section");
+    assert.equal(root.getElementById("make-up-carbs").value, "20");
+    assert.equal(root.getElementById("make-up-sodium").value, "");
+    assert.equal(root.getElementById("make-up-fluid").value, "20", "fluid made up at the stop follows the units");
+    assert.equal(root.getElementById("make-up-fluid-unit").textContent, "fl oz, optional");
+    assert.match(root.getElementById("fuel-end").textContent, /Make up at the stop: 70 g carbs, 600 mg sodium, 21.3 fl oz\./);
     assert.match(summary(), /^21 fl oz/);
     assert.match(root.getElementById("summary").textContent, /fl oz/);
     assert.ok(!root.getElementById("fuel-end").hidden && root.getElementById("fuel-end").textContent, "the fuel-end note shows");
@@ -289,6 +297,22 @@ test("one units switch converts every volume without changing the plan", async (
     root.querySelector('[data-units="ml"]').click();
     assert.equal(fluid().value, "658.7", "no drift from rounding in fl oz");
     assert.match(summary(), /^621 ml/);
+
+    // Chart cursor: focusing a chart and pressing arrow keys moves one cursor across all three charts.
+    const carbsChart = root.querySelector("#chart-carbs svg");
+    const readout = (id) => root.getElementById(id).closest(".chart-card").querySelector("[data-readout]").textContent;
+    carbsChart.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+    assert.equal(readout("chart-carbs"), "0:00 · 0 of 0 g (±0)");
+    carbsChart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert.equal(readout("chart-carbs"), "0:10 · 0 of 12 g (−12)");
+    assert.equal(readout("chart-fluid"), "0:10 · 30 of 110 ml (−80)", "the other charts follow");
+    assert.ok(root.getElementById("chart-fluid").closest(".chart-card").classList.contains("is-reading"));
+    assert.equal(root.querySelector("#chart-sodium .chart-cursor").getAttribute("visibility"), "visible");
+    carbsChart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    assert.match(readout("chart-carbs"), /^1:00 · 0 of 70 g/);
+    carbsChart.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(root.querySelector("#chart-carbs .chart-cursor").getAttribute("visibility"), "hidden");
+    assert.ok(!root.getElementById("chart-carbs").closest(".chart-card").classList.contains("is-reading"));
 
     root.querySelector('[data-units="floz"]').click();
     fluid().value = "20";

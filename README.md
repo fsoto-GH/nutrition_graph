@@ -65,6 +65,15 @@ mountPlanner(element, {
 });
 ```
 
+### Made up at the stop
+
+A split may end short of its targets by what the rider eats and drinks at
+the stop that ends it. The planner's "Made up at the stop" section stores it
+in the plan as `config.makeUpAtStop: { carbs, sodium, fluidMl }` (g, mg, ml;
+left out when all are zero). Only the "target is unreachable" check uses it:
+the optimizer still aims for the full targets, and the results say how much
+is left to make up ("Make up at the stop: 22 g carbs.").
+
 The standalone planner offers "Save as my targets", kept in `localStorage`;
 new plans and Reset then start from them.
 

@@ -51,6 +51,16 @@ test("the carried meter warns when the bottles hold more sips than the split has
   assert.doesNotMatch(renderTotals(state, needed), /sips fit/, "no note without a sip cadence");
 });
 
+test("the carried meter counts what's made up at the stop", () => {
+  const state = emptyInventory();
+  pack(state, "bottle", { ...MIX, sips: "12" });
+  const needed = { carbs: 120, sodium: 1200, fluidMl: 621 };
+  assert.match(renderTotals(state, needed), /105 \/ 120 g<\/span>/, "short without an allowance");
+  const html = renderTotals(state, { ...needed, makeUp: { carbs: 20, sodium: 0, fluidMl: 0 } });
+  assert.match(html, /105 \/ 120 g · 15 at the stop<\/span>/);
+  assert.doesNotMatch(html, /pack-meter-value is-short">105/);
+});
+
 test("presets land in their group with unique ids, and the vest is added once", () => {
   const state = emptyInventory();
   assert.ok(isEmpty(state));

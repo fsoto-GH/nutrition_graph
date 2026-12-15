@@ -61,6 +61,8 @@ export interface NutritionConfig {
   rollingWindowMin: number;
   targets: NutritionTarget[];
   solids: NutritionSolid[];
+  /** How far short the split may end: eaten and drunk at the stop that ends it. Absent means none. */
+  makeUpAtStop?: { carbs: number; sodium: number; fluidMl: number };
 }
 
 export interface NutritionEvent {

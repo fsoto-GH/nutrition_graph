@@ -84,6 +84,10 @@ export function validateConfig(config) {
   if (!Array.isArray(config.targets) || config.targets.length === 0) errors.push("Add at least one hourly target.");
   else if (config.targets.some((segment) => ["carbsGph", "sodiumMgph", "fluidMlph"].some((key) => !Number.isFinite(segment[key]) || segment[key] < 0))) errors.push("Target rates must be non-negative numbers.");
   if (!Number.isFinite(config.concentrationCapPct) || config.concentrationCapPct <= 0) errors.push("Concentration cap must be greater than zero.");
+  if (config.makeUpAtStop !== undefined && (!config.makeUpAtStop || typeof config.makeUpAtStop !== "object"
+    || ["carbs", "sodium", "fluidMl"].some((key) => !Number.isFinite(config.makeUpAtStop[key]) || config.makeUpAtStop[key] < 0))) {
+    errors.push("Amounts made up at the stop must be zero or more.");
+  }
   if (!Array.isArray(config.solids)) errors.push("Consumable items are missing.");
   for (const item of Array.isArray(config.solids) ? config.solids : []) {
     if (!Number.isFinite(item.carbs) || item.carbs < 0 || !Number.isFinite(item.sodium) || item.sodium < 0 || !Number.isFinite(item.portion) || item.portion <= 0 || item.portion > 1 || !Number.isFinite(item.stock) || item.stock < 0 || !Number.isFinite(item.waterNeededMl) || item.waterNeededMl < 0 || !Number.isFinite(item.minGapMin) || item.minGapMin < 0) {
@@ -152,6 +156,43 @@ export function getCapacity(config) {
 
 const formatMl = (ml) => `${Math.round(ml).toLocaleString()} ml`;
 
+/**
+ * How far short of its targets the split may end: the rider eats and drinks
+ * this at the stop that ends it. Zeros when not set.
+ */
+export function makeUpAllowance(config) {
+  const makeUp = config.makeUpAtStop;
+  return { carbs: makeUp?.carbs ?? 0, sodium: makeUp?.sodium ?? 0, fluid: makeUp?.fluidMl ?? 0 };
+}
+
+/** Gaps smaller than these are rounding, not a shortfall. */
+function shortfallTolerance(config, targets) {
+  return {
+    carbs: Math.max(5, targets.carbs * 0.01),
+    sodium: Math.max(50, targets.sodium * 0.01),
+    fluid: Math.max(config.vestSipMl, targets.fluid * 0.01),
+  };
+}
+
+/**
+ * How far short of its targets a schedule ends, per nutrient: what's left to
+ * make up at the stop. Zero where the gap is only rounding.
+ */
+export function endShortfall(config, events) {
+  const short = {};
+  const tolerance = shortfallTolerance(config, {
+    carbs: targetCumulative(config.targets, config.durationMin, "carbs"),
+    sodium: targetCumulative(config.targets, config.durationMin, "sodium"),
+    fluid: targetCumulative(config.targets, config.durationMin, "fluid"),
+  });
+  for (const nutrient of ["carbs", "sodium", "fluid"]) {
+    const target = targetCumulative(config.targets, config.durationMin, nutrient);
+    const planned = events.reduce((sum, event) => sum + event[nutrient] * event.qty, 0);
+    short[nutrient] = target - planned > tolerance[nutrient] ? target - planned : 0;
+  }
+  return short;
+}
+
 /** Targets the inventory can't meet. `formatFluid` writes volumes in messages (default: ml). */
 export function diagnoseTargets(config, { formatFluid = formatMl } = {}) {
   const targets = {
@@ -161,36 +202,45 @@ export function diagnoseTargets(config, { formatFluid = formatMl } = {}) {
   };
   const capacity = getCapacity(config);
   const issues = [];
-  const fluidTolerance = Math.max(config.vestSipMl, targets.fluid * 0.01);
-  if (targets.fluid - capacity.totalFluid > fluidTolerance) {
+  // The split may end short by what the rider makes up at the stop.
+  const makeUp = makeUpAllowance(config);
+  const tolerance = shortfallTolerance(config, targets);
+  const atStop = (amount) => (amount ? `, plus ${amount} made up at the stop` : "");
+  if (targets.fluid - makeUp.fluid - capacity.totalFluid > tolerance.fluid) {
     issues.push({
       code: "fluid-capacity",
-      message: `Fluid target is unreachable: need ${formatFluid(targets.fluid)}, carry at most ${formatFluid(capacity.totalFluid)} (shortfall ≈ ${formatFluid(targets.fluid - capacity.totalFluid)}).`,
+      message: `Fluid target is unreachable: need ${formatFluid(targets.fluid)}, carry at most ${formatFluid(capacity.totalFluid)}${atStop(makeUp.fluid && formatFluid(makeUp.fluid))} (shortfall ≈ ${formatFluid(targets.fluid - makeUp.fluid - capacity.totalFluid)}).`,
     });
   }
 
   const maxCarbs = capacity.bottleCarbs + config.solids.reduce((sum, item) => sum + item.carbs * item.stock, 0);
-  if (targets.carbs - maxCarbs > Math.max(5, targets.carbs * 0.01)) {
+  if (targets.carbs - makeUp.carbs - maxCarbs > tolerance.carbs) {
     issues.push({
       code: "carb-capacity",
-      message: `Carbohydrate target is unreachable: need ${Math.round(targets.carbs)} g, with ${Math.round(maxCarbs)} g available.`,
+      message: `Carbohydrate target is unreachable: need ${Math.round(targets.carbs)} g, with ${Math.round(maxCarbs)} g available${atStop(makeUp.carbs && `${Math.round(makeUp.carbs)} g`)}.`,
     });
   }
 
   const maxSodium = capacity.bottleSodium + config.solids.reduce((sum, item) => sum + item.sodium * item.stock, 0);
-  if (targets.sodium - maxSodium > Math.max(50, targets.sodium * 0.01)) {
+  if (targets.sodium - makeUp.sodium - maxSodium > tolerance.sodium) {
     issues.push({
       code: "sodium-capacity",
-      message: `Sodium target is unreachable: need ${Math.round(targets.sodium).toLocaleString()} mg, with ${Math.round(maxSodium).toLocaleString()} mg available.`,
+      message: `Sodium target is unreachable: need ${Math.round(targets.sodium).toLocaleString()} mg, with ${Math.round(maxSodium).toLocaleString()} mg available${atStop(makeUp.sodium && `${Math.round(makeUp.sodium).toLocaleString()} mg`)}.`,
     });
   }
 
-  const requiredFluid = (targets.carbs * 100) / config.concentrationCapPct;
+  // Carbs eaten at the stop need no fluid from what's carried.
+  const requiredFluid = (Math.max(0, targets.carbs - makeUp.carbs) * 100) / config.concentrationCapPct;
   if (requiredFluid - capacity.totalFluid > Math.max(config.vestSipMl, capacity.totalFluid * 0.01)) {
     issues.push({
       code: "concentration-capacity",
       message: `The ${config.concentrationCapPct}% concentration cap is binding: ${Math.round(targets.carbs)} g carbs require about ${formatFluid(requiredFluid)}, but only ${formatFluid(capacity.totalFluid)} is available.`,
     });
+  }
+  // A target the rider could top up at the stop: point to the setting.
+  const unreached = { "carb-capacity": "carbs", "sodium-capacity": "sodium", "fluid-capacity": "fluid" };
+  if (issues.some((issue) => unreached[issue.code] && !makeUp[unreached[issue.code]])) {
+    issues.push({ code: "make-up-hint", message: "Eating or drinking at the stop that ends this split? Enter how much under Made up at the stop." });
   }
   // Capacity counts only the sips that fit; say so when that's why a target falls short.
   const slotLimit = issues.length ? bottleSlotLimit(config, { formatFluid }) : null;

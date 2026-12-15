@@ -189,7 +189,7 @@ export function neededTotals(targets, durationMin) {
 
 /** Salt tabs that would close a sodium shortfall, or null when there is none. */
 export function sodiumSuggestion(state, needed) {
-  const short = needed.sodium - packedTotals(state).sodium;
+  const short = needed.sodium - (needed.makeUp?.sodium ?? 0) - packedTotals(state).sodium;
   if (!(short > 0.5)) return null;
   const tab = state.salts.find((item) => num(item.sodium) > 0);
   const perTab = tab ? num(tab.sodium) : PRESETS.salt.make().sodium;
@@ -611,12 +611,16 @@ function groupHtml(state, group, units, ctx) {
   </section>`;
 }
 
-function meter(label, carried, needed, unit, amount = (value) => formatAmount(Math.round(value))) {
+/** `atStop`: how much of `needed` the rider makes up at the stop, so needn't carry. */
+function meter(label, carried, needed, unit, amount = (value) => formatAmount(Math.round(value)), atStop = 0) {
   const ratio = needed > 0 ? Math.min(1, carried / needed) : 1;
-  const short = needed - carried > Math.max(1, needed * 0.005);
+  const tolerance = Math.max(1, needed * 0.005);
+  const short = needed - atStop - carried > tolerance;
+  const coveredAtStop = !short && needed - carried > tolerance;
+  const mark = short ? "" : coveredAtStop ? ` · ${amount(needed - carried)} at the stop` : " ✓";
   return `<span class="pack-meter-label">${label}</span>
     <span class="pack-meter pack-meter-${label.toLowerCase()}"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>
-    <span class="pack-meter-value${short ? " is-short" : ""}">${amount(carried)} / ${amount(needed)} ${unit}${short ? "" : " ✓"}</span>`;
+    <span class="pack-meter-value${short ? " is-short" : ""}">${amount(carried)} / ${amount(needed)} ${unit}${mark}</span>`;
 }
 
 /** Carried vs needed. `needed` is null when the targets in 01 can't be read. */
@@ -635,7 +639,7 @@ export function renderTotals(state, needed, units = "ml") {
     : null;
   const slotAdvice = slotLimit ? `<p class="pack-advice">${escapeHtml(slotLimit)}</p>` : "";
   return `<h3>Carried vs needed for the split</h3>
-    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g")}${meter("Sodium", carried.sodium, needed.sodium, "mg")}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units))}</div>${slotAdvice}${advice}`;
+    <div class="pack-meters">${meter("Carbs", carried.carbs, needed.carbs, "g", undefined, needed.makeUp?.carbs)}${meter("Sodium", carried.sodium, needed.sodium, "mg", undefined, needed.makeUp?.sodium)}${meter("Fluid", carried.fluidMl, needed.fluidMl, volumeUnit(units), (ml) => formatVolumeNumber(ml, units), needed.makeUp?.fluidMl)}</div>${slotAdvice}${advice}`;
 }
 
 const LIBRARY_GROUPS = [["bottle", "Bottles"], ["solid", "Solid fuel"], ["salt", "Sodium"]];

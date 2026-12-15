@@ -6,6 +6,7 @@ import {
   buildGreedySchedule,
   createDefaultTargets,
   diagnoseTargets,
+  endShortfall,
   formatDuration,
   fuelEnd,
   getBottleEvents,
@@ -244,6 +245,7 @@ test("a carb shortfall from sips that don't fit names the bottles cut short", ()
   });
   const { issues } = diagnoseTargets(config);
   assert.ok(issues.some((issue) => issue.code === "carb-capacity" && issue.message.includes("430 g available")));
+  assert.ok(issues.some((issue) => issue.code === "make-up-hint"), "points to Made up at the stop");
   const slots = issues.find((issue) => issue.code === "bottle-slots");
   assert.equal(
     slots?.message,
@@ -423,4 +425,33 @@ test("named bottles show their name in sip events; unnamed ones stay numbered", 
   assert.equal(events[12].label, "Bottle 2 · Sprite");
   assert.equal(events[12].bottleNumber, 2);
   assert.match(validateConfig({ ...config, bottles: [{ ...bottle(621), label: 5 }] }).join(" "), /name must be text/);
+});
+
+test("an amount made up at the stop lets a split end that much short", () => {
+  const durationMin = 120;
+  const config = makeConfig({
+    durationMin,
+    bottles: [bottle(710, 50, 400)],
+    vestVolumeMl: 1000,
+    targets: createDefaultTargets(durationMin, { carbsGph: 40, sodiumMgph: 300, fluidMlph: 500 }),
+    solids: [],
+  });
+  // 80 g carbs and 600 mg sodium needed; the bottle carries 50 g and 400 mg.
+  const codes = (c) => diagnoseTargets(c).issues.map((issue) => issue.code);
+  assert.deepEqual(codes(config), ["carb-capacity", "sodium-capacity", "make-up-hint"]);
+  const covered = { ...config, makeUpAtStop: { carbs: 30, sodium: 200, fluidMl: 0 } };
+  assert.deepEqual(codes(covered), []);
+  const tooLittle = { ...config, makeUpAtStop: { carbs: 10, sodium: 200, fluidMl: 0 } };
+  const message = diagnoseTargets(tooLittle).issues.find((issue) => issue.code === "carb-capacity").message;
+  assert.equal(message, "Carbohydrate target is unreachable: need 80 g, with 50 g available, plus 10 g made up at the stop.");
+  assert.ok(!codes(tooLittle).includes("make-up-hint"), "no hint once an amount is set");
+  assert.deepEqual(validateConfig(covered), []);
+  assert.deepEqual(validateConfig({ ...config, makeUpAtStop: { carbs: -1, sodium: 0, fluidMl: 0 } }), ["Amounts made up at the stop must be zero or more."]);
+
+  const events = [{ tMin: 0, itemId: "bottle", label: "Bottle 1", kind: "sip", qty: 12, carbs: 50 / 12, sodium: 400 / 12, fluid: 710 / 12, bottleNumber: 1 }];
+  const short = endShortfall(config, events);
+  assert.equal(Math.round(short.carbs), 30);
+  assert.equal(Math.round(short.sodium), 200);
+  assert.equal(short.fluid, 290);
+  assert.deepEqual(endShortfall(config, [...events, { ...events[0], qty: 1, carbs: 28, sodium: 160, fluid: 290 }]), { carbs: 0, sodium: 0, fluid: 0 }, "a gap within rounding is no shortfall");
 });

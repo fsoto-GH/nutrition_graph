@@ -72,6 +72,16 @@
             <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium × sodium replaced for sodium. Review the hourly curve after applying.</p></div>
             <p class="rule-note">The allowed deficit is for this split only, spread evenly over its hours. A ride with several splits allows it again in each one. Example: 1.0 L/h sweat and a 0.6 L deficit over a 3 h split give 1000 − 600 ÷ 3 = 800 ml/h; three such splits end about 1.8 L down.</p>
           </details>
+          <details class="advanced-rules make-up" id="make-up-rules">
+            <summary>Made up at the stop</summary>
+            <p class="rule-note">Can't carry enough for a long stretch? Let this split end short by up to these amounts, to eat and drink at the stop that ends it. The plan still aims for the full targets when what you carry allows.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Carbs <span class="unit">g, optional</span><input id="make-up-carbs" type="number" min="0" step="any" placeholder="0" /></label>
+              <label>Sodium <span class="unit">mg, optional</span><input id="make-up-sodium" type="number" min="0" step="any" placeholder="0" /></label>
+              <label>Fluid <span class="unit" id="make-up-fluid-unit">ml, optional</span><input id="make-up-fluid" type="number" min="0" step="any" placeholder="0" /></label>
+            </div>
+            <p class="rule-note">Fluid here comes on top of any allowed fluid deficit from the sweat test.</p>
+          </details>
           <details class="advanced-rules absorption-limits">
             <summary>Absorption limits</summary>
             <p class="rule-note">How concentrated your drinking can get. Carbs eaten count against the fluid drunk around them.</p>
@@ -110,9 +120,9 @@
         <div id="summary" class="summary-grid"></div>
         <p id="fuel-end" class="fuel-end" hidden></p>
         <div class="chart-grid">
-          <article class="chart-card"><div class="chart-title"><h3>Carbohydrates</h3><span>grams</span></div><div id="chart-carbs"></div></article>
-          <article class="chart-card"><div class="chart-title"><h3>Sodium</h3><span>milligrams</span></div><div id="chart-sodium"></div></article>
-          <article class="chart-card"><div class="chart-title"><h3>Fluid</h3><span id="fluid-chart-unit">milliliters</span></div><div id="chart-fluid"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Carbohydrates</h3><span class="chart-unit">grams</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-carbs"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Sodium</h3><span class="chart-unit">milligrams</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-sodium"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Fluid</h3><span class="chart-unit" id="fluid-chart-unit">milliliters</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-fluid"></div></article>
         </div>
         <article class="schedule-card">
           <div class="schedule-header"><div><p class="eyebrow">ON THE BIKE</p><h3>Timed cues</h3></div><span id="event-count" class="micro-copy"></span></div>

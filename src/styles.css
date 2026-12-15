@@ -250,6 +250,15 @@ input::placeholder { color: var(--fhs-faint); font: calc(11px * var(--fhs-text-s
 .chart-title span { color: var(--fhs-faint); font: calc(9px * var(--fhs-text-scale)) var(--fhs-font-mono); }
 .chart-card svg { display: block; width: 100%; height: auto; margin-top: 9px; overflow: visible; }
 .chart-card svg text { font-family: var(--fhs-font); }
+.chart-card svg { touch-action: pan-y; cursor: crosshair; }
+.chart-card svg:focus { outline: none; }
+.chart-card svg:focus-visible { outline: 2px solid var(--series); outline-offset: 3px; border-radius: 2px; }
+.chart-readout { display: none; color: var(--fhs-text, inherit); font: calc(9px * var(--fhs-text-scale)) var(--fhs-font-mono); white-space: nowrap; }
+.chart-card.is-reading .chart-unit { display: none; }
+.chart-card.is-reading .chart-readout { display: inline; }
+.chart-cursor-line { stroke: var(--fhs-faint); stroke-width: 1; stroke-dasharray: 2 2; }
+.chart-cursor-actual { fill: var(--series); stroke: var(--fhs-surface); stroke-width: 1.5; }
+.chart-cursor-target { fill: var(--fhs-surface); stroke: var(--fhs-chart-target); stroke-width: 1.5; }
 .chart-gridline { stroke: var(--fhs-chart-grid); }
 .chart-axis-label { fill: var(--fhs-faint); }
 .chart-target { fill: none; stroke: var(--fhs-chart-target); }

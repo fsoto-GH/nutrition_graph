@@ -5,6 +5,7 @@ import {
   buildGreedySchedule,
   diagnoseTargets,
   durationsDiffer,
+  endShortfall,
   formatDuration,
   formatTime,
   fuelEnd,
@@ -51,6 +52,7 @@ import {
 import { optimizeSchedule } from "./optimizer.js";
 import {
   formatVolume,
+  formatVolumeNumber,
   fromDisplay,
   inputValue,
   largeToMl,
@@ -164,6 +166,31 @@ function numberValue(id, label) {
 function durationValue() {
   const value = numberValue("duration", "Duration");
   return Math.round((options.embedded ? value : value * 60) * 1e8) / 1e8;
+}
+
+/** The "Made up at the stop" amounts (ml for fluid); blank counts as 0. */
+function readMakeUp() {
+  const amount = (id, label) => {
+    const input = byId(id);
+    if (input.value.trim() === "") return 0;
+    const value = id === "make-up-fluid" ? fluidInputMl(input) : Number(input.value);
+    if (!Number.isFinite(value) || value < 0) throw new Error(`${label} made up at the stop must be zero or more.`);
+    return value;
+  };
+  return {
+    carbs: amount("make-up-carbs", "Carbs"),
+    sodium: amount("make-up-sodium", "Sodium"),
+    fluidMl: amount("make-up-fluid", "Fluid"),
+  };
+}
+
+function restoreMakeUp(makeUp) {
+  byId("make-up-carbs").value = makeUp?.carbs ? String(makeUp.carbs) : "";
+  byId("make-up-sodium").value = makeUp?.sodium ? String(makeUp.sodium) : "";
+  const fluid = byId("make-up-fluid");
+  if (makeUp?.fluidMl) setFluidInput(fluid, makeUp.fluidMl);
+  else { fluid.value = ""; fluid.dataset.ml = ""; }
+  if (makeUp && (makeUp.carbs || makeUp.sodium || makeUp.fluidMl)) byId("make-up-rules").open = true;
 }
 
 function readTargetRows() {
@@ -332,6 +359,8 @@ function readConfig() {
     targets: readTargetRows(),
     ...inventoryConfig(inventory),
   };
+  const makeUp = readMakeUp();
+  if (makeUp.carbs || makeUp.sodium || makeUp.fluidMl) config.makeUpAtStop = makeUp;
   if (config.targets.every((target) => !target.carbsGph && !target.sodiumMgph && !target.fluidMlph)) {
     throw new Error("Set your hourly targets in section 01 before planning.");
   }
@@ -356,6 +385,8 @@ function renderInfeasible(result, config, title) {
   byId("diagnostics").hidden = false;
   byId("plan-notes").hidden = true;
   byId("summary").innerHTML = "";
+  charts.clear();
+  cursorMin = null;
   byId("chart-carbs").innerHTML = "";
   byId("chart-sodium").innerHTML = "";
   byId("chart-fluid").innerHTML = "";
@@ -443,16 +474,95 @@ function renderChart(targetId, config, events, nutrient, label, color, shown = (
     `<circle cx="${x(point.tMin)}" cy="${y(point.value)}" r="3" class="chart-marker" stroke-width="1.5"><title>${escapeHtml(point.event.label)} · ${formatTime(point.tMin)}</title></circle>`
   )).join("");
   const targetPoints = targetSamples.map((point) => [point.tMin, point.value]);
-  const svg = `<svg viewBox="0 0 ${width} ${height}" style="--series: ${color}" role="img" aria-label="Cumulative ${label.toLowerCase()} against target">
+  const sorted = [...events].sort((a, b) => a.tMin - b.tMin);
+  charts.set(targetId, {
+    durationMin: config.durationMin,
+    slotMin: config.slotMin,
+    x,
+    y: (raw) => y(shown(raw)),
+    left,
+    plotWidth,
+    actualAt: (tMin) => sorted.reduce((sum, event) => (event.tMin <= tMin ? sum + event[nutrient] * event.qty : sum), 0),
+    targetAt: (tMin) => targetCumulative(config.targets, tMin, nutrient),
+    nutrient,
+  });
+  const svg = `<svg viewBox="0 0 ${width} ${height}" style="--series: ${color}" role="img" tabindex="0" data-chart="${targetId}" aria-label="Cumulative ${label.toLowerCase()} against target. Hover, drag, or use the arrow keys to read values.">
     ${grid}
     <path d="${chartPath(targetPoints, x, y)}" class="chart-target" stroke-width="1.5" stroke-dasharray="4 4" />
     <path d="${chartPath(actualPoints, x, y)}" class="chart-actual" stroke-width="2.2" stroke-linejoin="round" />
     ${markers}
+    <g class="chart-cursor" visibility="hidden" aria-hidden="true">
+      <line y1="${top}" y2="${top + plotHeight}" class="chart-cursor-line" />
+      <circle r="3" class="chart-cursor-target" />
+      <circle r="3.5" class="chart-cursor-actual" />
+    </g>
     <text x="${left}" y="${height - 5}" class="chart-axis-label" font-size="8">0:00</text>
     <text x="${width - right}" y="${height - 5}" class="chart-axis-label" font-size="8" text-anchor="end">${formatTime(config.durationMin)}</text>
   </svg>
   <div class="chart-legend" style="--series: ${color}"><span><i class="legend-line"></i>Actual</span><span><i class="legend-line legend-dash"></i>Target curve</span></div>`;
   byId(targetId).innerHTML = svg;
+}
+
+/* ---------- chart cursor ---------- */
+
+/** Chart data for the hover readout, by chart element id. Rebuilt on each render. */
+const charts = new Map();
+let cursorMin = null;
+
+/** "118 g", "1,240 mg" or "1,150 ml" (fl oz when chosen), without the unit when `bare`. */
+function chartAmount(nutrient, value, bare = false) {
+  if (nutrient === "fluid") return bare ? formatVolumeNumber(value, units) : `${formatVolumeNumber(value, units)} ${volumeUnit(units)}`;
+  const text = Math.round(value).toLocaleString();
+  return bare ? text : `${text} ${nutrient === "carbs" ? "g" : "mg"}`;
+}
+
+/** "2:40 · 118 of 130 g (−12)". */
+function chartReadout(nutrient, tMin, actual, target) {
+  const gap = actual - target;
+  const shownGap = nutrient === "fluid" ? Number(formatVolumeNumber(Math.abs(gap), units).replace(/,/g, "")) : Math.round(Math.abs(gap));
+  const sign = shownGap === 0 ? "±" : gap > 0 ? "+" : "−";
+  return `${formatTime(tMin)} · ${chartAmount(nutrient, actual, true)} of ${chartAmount(nutrient, target)} (${sign}${chartAmount(nutrient, Math.abs(gap), true)})`;
+}
+
+/** Show the cursor at `tMin` on every chart, or hide it (null). */
+function showCursor(tMin) {
+  cursorMin = tMin;
+  for (const [id, chart] of charts) {
+    const host = byId(id);
+    const card = host?.closest(".chart-card");
+    const cursor = host?.querySelector(".chart-cursor");
+    if (!card || !cursor) continue;
+    const readout = card.querySelector("[data-readout]");
+    if (tMin == null) {
+      cursor.setAttribute("visibility", "hidden");
+      card.classList.remove("is-reading");
+      if (readout) readout.textContent = "";
+      continue;
+    }
+    const actual = chart.actualAt(tMin);
+    const target = chart.targetAt(tMin);
+    const cx = chart.x(tMin).toFixed(2);
+    cursor.setAttribute("visibility", "visible");
+    cursor.querySelector("line").setAttribute("x1", cx);
+    cursor.querySelector("line").setAttribute("x2", cx);
+    for (const [selector, value] of [[".chart-cursor-actual", actual], [".chart-cursor-target", target]]) {
+      const dot = cursor.querySelector(selector);
+      dot.setAttribute("cx", cx);
+      dot.setAttribute("cy", chart.y(value).toFixed(2));
+    }
+    card.classList.add("is-reading");
+    if (readout) readout.textContent = chartReadout(chart.nutrient, tMin, actual, target);
+  }
+}
+
+/** The minute under the pointer on a chart's svg, or null when off the plot. */
+function minuteAtPointer(svg, clientX) {
+  const chart = charts.get(svg.dataset.chart);
+  const rect = svg.getBoundingClientRect();
+  if (!chart || !rect.width) return null;
+  const viewX = ((clientX - rect.left) / rect.width) * svg.viewBox.baseVal.width;
+  const fraction = Math.min(1, Math.max(0, (viewX - chart.left) / chart.plotWidth));
+  return Math.round(fraction * chart.durationMin);
 }
 
 function formatChartValue(value) {
@@ -534,6 +644,7 @@ function renderFeasible(result, config, mode) {
   renderChart("chart-carbs", config, result.events, "carbs", "Carbohydrates", "var(--fhs-carbs)");
   renderChart("chart-sodium", config, result.events, "sodium", "Sodium", "var(--fhs-sodium)");
   renderChart("chart-fluid", config, result.events, "fluid", "Fluid", "var(--fhs-fluid)", (ml) => toDisplay(ml, units));
+  if (cursorMin != null) showCursor(Math.min(cursorMin, config.durationMin));
   renderFuelTimeline(config, result.events);
   renderCueStrip(result.events);
   currentConfig = config;
@@ -564,6 +675,13 @@ function fuelEndNote(config, events) {
     ...unused.map((item) => `${item.label} ×${item.count}`),
   ];
   parts.push(left.length ? `Left over at the end: ${left.join(", ")}.` : "Everything packed gets used.");
+  const short = endShortfall(config, events);
+  const owed = [
+    short.carbs && `${Math.round(short.carbs)} g carbs`,
+    short.sodium && `${Math.round(short.sodium).toLocaleString()} mg sodium`,
+    short.fluid && formatVolume(short.fluid, units),
+  ].filter(Boolean);
+  if (owed.length) parts.push(`Make up at the stop: ${owed.join(", ")}.`);
   return parts.join(" ");
 }
 
@@ -585,6 +703,9 @@ function neededNow() {
     if (!Object.values(needed).every(Number.isFinite)) return null;
     // Bottle sips take one slot each: the meter warns when they don't all fit.
     const slotMin = Number(byId("slot").value);
+    let makeUp = null;
+    try { makeUp = readMakeUp(); } catch { /* an invalid amount counts as none until fixed */ }
+    if (makeUp) needed.makeUp = makeUp;
     return Number.isInteger(slotMin) && slotMin > 0 ? { ...needed, durationMin, slotMin } : needed;
   } catch {
     return null;
@@ -892,6 +1013,7 @@ function syncUnitLabels() {
   byId("sweat-rate-unit").textContent = `${largeVolumeUnit(units)} / hour, optional`;
   byId("allowed-deficit-unit").textContent = `${largeVolumeUnit(units)} / split`;
   byId("fluid-chart-unit").textContent = units === "floz" ? "fluid ounces" : "milliliters";
+  byId("make-up-fluid-unit").textContent = `${volumeUnit(units)}, optional`;
 }
 
 /** Switch display units. Display only: the plan, and any saved result, are unchanged. */
@@ -910,6 +1032,8 @@ function setUnits(next) {
   for (const [index, row] of [...byId("target-rows").querySelectorAll("tr")].entries()) {
     setFluidInput(row.querySelector('[data-rate="fluidMlph"]'), targets[index].fluidMlph);
   }
+  const makeUpFluid = byId("make-up-fluid");
+  if (makeUpFluid.value.trim() !== "") setFluidInput(makeUpFluid, fluidInputMl(makeUpFluid));
   renderInventoryArea();
   showResults?.();
   if (!options.embedded) {
@@ -931,6 +1055,10 @@ root.querySelector(".units-toggle").addEventListener("click", (event) => {
 byId("target-rows").addEventListener("input", (event) => {
   const input = event.target.closest('[data-rate="fluidMlph"]');
   if (!input) return;
+  input.dataset.ml = input.value.trim() === "" ? "" : String(fromDisplay(Number(input.value), units));
+}, listenerOptions);
+byId("make-up-fluid").addEventListener("input", (event) => {
+  const input = event.target;
   input.dataset.ml = input.value.trim() === "" ? "" : String(fromDisplay(Number(input.value), units));
 }, listenerOptions);
 
@@ -1104,6 +1232,7 @@ function restoreConfig(config) {
     "rolling-window": config.rollingWindowMin,
   };
   for (const [id, value] of Object.entries(values)) byId(id).value = String(value);
+  restoreMakeUp(config.makeUpAtStop);
   inventory = inventoryFromConfig(config);
   renderTargetRows(config.durationMin, config.targets);
   renderInventoryArea();
@@ -1186,6 +1315,45 @@ byId("planner-form").addEventListener("input", (event) => {
   markChanged();
   // Targets in 01 feed the carried-vs-needed totals in 02.
   if (!event.target.closest?.("#inventory")) updateTotals();
+}, listenerOptions);
+
+// Chart cursor: hover or drag along any chart, or focus one and use the arrow keys.
+byId("results").addEventListener("pointermove", (event) => {
+  const svg = event.target.closest?.("svg[data-chart]");
+  if (!svg) return;
+  const tMin = minuteAtPointer(svg, event.clientX);
+  if (tMin != null) showCursor(tMin);
+}, listenerOptions);
+byId("results").addEventListener("pointerout", (event) => {
+  if (!event.target.closest?.("svg[data-chart]")) return;
+  if (event.relatedTarget?.closest?.("svg[data-chart]")) return;
+  if (root.activeElement?.matches?.("svg[data-chart]")) return;
+  showCursor(null);
+}, listenerOptions);
+byId("results").addEventListener("pointercancel", () => showCursor(null), listenerOptions);
+byId("results").addEventListener("focusin", (event) => {
+  const svg = event.target.closest?.("svg[data-chart]");
+  if (svg && charts.has(svg.dataset.chart)) showCursor(cursorMin ?? 0);
+}, listenerOptions);
+byId("results").addEventListener("focusout", (event) => {
+  if (event.target.closest?.("svg[data-chart]") && !event.relatedTarget?.closest?.("svg[data-chart]")) showCursor(null);
+}, listenerOptions);
+byId("results").addEventListener("keydown", (event) => {
+  const svg = event.target.closest?.("svg[data-chart]");
+  const chart = svg && charts.get(svg.dataset.chart);
+  if (!chart) return;
+  const step = event.shiftKey ? 60 : chart.slotMin;
+  const now = cursorMin ?? 0;
+  const next = {
+    ArrowRight: Math.min(chart.durationMin, now + step),
+    ArrowLeft: Math.max(0, now - step),
+    Home: 0,
+    End: chart.durationMin,
+  }[event.key];
+  if (event.key === "Escape") { showCursor(null); return; }
+  if (next == null) return;
+  event.preventDefault();
+  showCursor(next);
 }, listenerOptions);
 
 return {
