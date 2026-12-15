@@ -1,6 +1,7 @@
 import loadHighs from "highs";
 import highsWasmUrl from "highs/runtime?url";
 import {
+  bottleLabel,
   buildGreedySchedule,
   diagnoseTargets,
   durationsDiffer,
@@ -43,6 +44,9 @@ import {
   unsaveItem,
   updateSaved,
   waterNote,
+  mixNote,
+  bottleMix,
+  STRONG_SODIUM_MG_PER_L,
 } from "./inventory.js";
 import { optimizeSchedule } from "./optimizer.js";
 import {
@@ -350,6 +354,7 @@ function renderInfeasible(result, config, title) {
   const messages = result.issues?.map((issue) => issue.message) || [result.reason || "No valid schedule is available."];
   byId("diagnostics").innerHTML = messages.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
   byId("diagnostics").hidden = false;
+  byId("plan-notes").hidden = true;
   byId("summary").innerHTML = "";
   byId("chart-carbs").innerHTML = "";
   byId("chart-sodium").innerHTML = "";
@@ -507,14 +512,21 @@ function renderFeasible(result, config, mode) {
   if (summary.maxConcentrationPct > config.concentrationCapPct + 0.2) {
     warnings.push(`Rolling concentration reaches ${summary.maxConcentrationPct.toFixed(1)}%, above the ${config.concentrationCapPct}% cap.`);
   }
-  const strongDrink = result.events.find((event) => event.fluid > 0 && event.sodium > 0 && (event.sodium * 1000) / event.fluid > 2000);
-  if (strongDrink) warnings.push(`${strongDrink.label} exceeds 2,000 mg/L sodium concentration; review its recipe.`);
+  // Notes are information, not problems: the plan is fine as it is.
+  const notes = config.bottles.flatMap((bottle, index) => {
+    const mix = bottleMix(bottle);
+    if (!mix || mix.sodiumMgL <= STRONG_SODIUM_MG_PER_L) return [];
+    const name = bottleLabel(bottle, index);
+    return [`${name} is mixed at ${Math.round(mix.sodiumMgL).toLocaleString()} mg/L sodium, saltier than most sports drinks. That's the taste of each sip, not a limit: the other fluids you drink dilute it. Taste it before race day.`];
+  });
   const results = byId("results");
   results.hidden = false;
   results.dataset.state = "feasible";
   byId("result-title").textContent = mode === "optimizer" ? "A plan you can follow" : "Greedy preview";
   byId("diagnostics").hidden = warnings.length === 0;
   byId("diagnostics").innerHTML = warnings.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
+  byId("plan-notes").hidden = notes.length === 0;
+  byId("plan-notes").innerHTML = notes.map((message) => `<p>${escapeHtml(message)}</p>`).join("");
   renderSummary(summary, result.solveMs, mode);
   const endNote = fuelEndNote(config, result.events);
   byId("fuel-end").hidden = !endNote;
@@ -808,6 +820,8 @@ byId("inventory").addEventListener("input", (event) => {
     const water = row.querySelector("[data-water]");
     const item = findItem(inventory, id);
     if (water && item) water.textContent = waterNote(item.carbs, units);
+    const mix = row.querySelector("[data-mix]");
+    if (mix && item) mix.textContent = mixNote(item);
     const star = row.querySelector('[data-action="save"]');
     if (star) {
       const isSaved = saveButtonState(inventory, id, savedItems);

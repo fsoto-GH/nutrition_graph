@@ -234,6 +234,9 @@ input::placeholder { color: var(--fhs-faint); font: calc(11px * var(--fhs-text-s
 .diagnostics { margin-bottom: 15px; padding: 13px 15px; color: var(--fhs-warn-text); background: var(--fhs-warn-bg); border: 1px solid var(--fhs-warn-border); border-radius: var(--fhs-radius); font-size: calc(11px * var(--fhs-text-scale)); line-height: 1.55; }
 .diagnostics p { margin: 0; }
 .diagnostics p + p { margin-top: 5px; }
+.plan-notes { margin-bottom: 15px; padding: 10px 15px; color: var(--fhs-muted); border-left: 2px solid var(--fhs-muted); font-size: calc(11px * var(--fhs-text-scale)); line-height: 1.55; }
+.plan-notes p { margin: 0; }
+.plan-notes p + p { margin-top: 5px; }
 .summary-grid { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 10px; margin-bottom: 14px; }
 .fuel-end { margin: -4px 0 14px; color: var(--fhs-muted, var(--fhs-faint)); font-size: calc(11px * var(--fhs-text-scale)); line-height: 1.55; }
 .results[data-state="infeasible"] .fuel-end { display: none; }

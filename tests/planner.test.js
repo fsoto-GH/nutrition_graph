@@ -248,7 +248,7 @@ test("one units switch converts every volume without changing the plan", async (
     window.document.body.append(host);
     const config = {
       durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30,
-      bottles: [{ id: "bottle-1", volumeMl: 621, carbs: 105, sodium: 1200, sips: 12 }],
+      bottles: [{ id: "bottle-1", volumeMl: 621, carbs: 105, sodium: 1500, sips: 12 }],
       vestVolumeMl: 2000, vestSipMl: 30,
       concentrationCapPct: 12, rollingWindowMin: 60,
       targets: [{ startMin: 0, endMin: 60, carbsGph: 70, sodiumMgph: 600, fluidMlph: 658.7 }],
@@ -276,6 +276,10 @@ test("one units switch converts every volume without changing the plan", async (
     assert.match(summary(), /^21 fl oz/);
     assert.match(root.getElementById("summary").textContent, /fl oz/);
     assert.ok(!root.getElementById("fuel-end").hidden && root.getElementById("fuel-end").textContent, "the fuel-end note shows");
+    // A salty bottle (1,500 mg in 621 ml ≈ 2,415 mg/L) is a note, not a problem.
+    assert.ok(root.getElementById("diagnostics").hidden, "no problems shown");
+    assert.ok(!root.getElementById("plan-notes").hidden);
+    assert.match(root.getElementById("plan-notes").textContent, /Bottle 1 is mixed at 2,415 mg\/L sodium/);
     assert.match(root.getElementById("cue-strip").textContent, /Vest water 1 fl oz/);
     root.getElementById("copy-alerts").click();
     await new Promise((resolve) => setTimeout(resolve, 0));

@@ -476,6 +476,25 @@ function volumeField(id, field, label, ml, units) {
   return `<label${fieldClass(field)}>${label} <span class="unit">${volumeUnit(units)}</span><input type="number" min="0" step="any" value="${inputValue(ml, units)}" data-id="${escapeHtml(id)}" data-field="${field}"></label>`;
 }
 
+/** Above this a bottle mix is saltier than most sports drinks (a note, not a limit). */
+export const STRONG_SODIUM_MG_PER_L = 2000;
+
+/** A bottle's mix: carbs as g per 100 ml (%) and sodium in mg/L. */
+export function bottleMix(bottle) {
+  if (!(bottle?.volumeMl > 0)) return null;
+  return { carbsPct: (bottle.carbs * 100) / bottle.volumeMl, sodiumMgL: (bottle.sodium * 1000) / bottle.volumeMl };
+}
+
+/** "Mix: 6.3% carbs · 1,690 mg/L sodium." plus a hint when it is very salty. */
+export function mixNote(bottle) {
+  const mix = bottleMix(bottle);
+  if (!mix) return "Enter its volume to see how strong the mix is.";
+  const text = `Mix: ${formatAmount(mix.carbsPct)}% carbs · ${Math.round(mix.sodiumMgL).toLocaleString()} mg/L sodium.`;
+  return mix.sodiumMgL > STRONG_SODIUM_MG_PER_L
+    ? `${text} Saltier than most sports drinks: fine if you can drink it, since the other fluids you drink dilute it, but taste it before race day.`
+    : text;
+}
+
 /** "About 375 ml of vest water after each whole one." */
 export function waterNote(carbs, units = "ml") {
   if (!(carbs > 0)) return "Enter its carbs to see how much vest water to drink after it.";
@@ -499,7 +518,7 @@ function editor(state, id, units) {
       numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs),
       numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium),
       numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"'),
-    );
+    ) + `<p class="pack-note" data-mix>${escapeHtml(mixNote(item))}</p>`;
   } else {
     const name = fieldRow(`<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`);
     const stock = numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"');

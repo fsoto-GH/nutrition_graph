@@ -22,6 +22,7 @@ import {
   isEmpty,
   itemName,
   itemSummary,
+  mixNote,
   moveBottle,
   packedTotals,
   removeItem,
@@ -311,4 +312,10 @@ test("editors keep carbs, sodium and the count in the same columns, colored like
   assert.match(html, /<label class="nutrient-fluid">Volume/);
   state.editing = salt;
   assert.match(renderInventory(state, null), /<label class="nutrient-sodium pack-col-2">Sodium/);
+});
+
+test("mixNote gives a bottle's strength and flags a very salty mix without calling it a problem", () => {
+  assert.equal(mixNote({ volumeMl: 750, carbs: 60, sodium: 750 }), "Mix: 8% carbs · 1,000 mg/L sodium.");
+  assert.match(mixNote({ volumeMl: 500, carbs: 40, sodium: 1500 }), /^Mix: 8% carbs · 3,000 mg\/L sodium\. Saltier than most sports drinks/);
+  assert.equal(mixNote({ volumeMl: 0, carbs: 40, sodium: 100 }), "Enter its volume to see how strong the mix is.");
 });
