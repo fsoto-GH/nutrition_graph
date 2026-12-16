@@ -78,6 +78,7 @@ export function validateConfig(config) {
     if (!Number.isFinite(bottle.volumeMl) || bottle.volumeMl <= 0) errors.push(`${name}: enter a positive volume.`);
     if (!Number.isInteger(bottle.sips) || bottle.sips <= 0) errors.push(`${name}: sips must be a positive whole number.`);
     if (!Number.isFinite(bottle.carbs) || bottle.carbs < 0 || !Number.isFinite(bottle.sodium) || bottle.sodium < 0) errors.push(`${name}: nutrients must be non-negative numbers.`);
+    if (bottle.bought !== undefined && typeof bottle.bought !== "boolean") errors.push(`${name}: "bought" must be true or false.`);
   }
   if (!Number.isFinite(config.vestVolumeMl) || config.vestVolumeMl < 0 || !Number.isFinite(config.vestSipMl) || config.vestSipMl <= 0) errors.push("Vest capacity must be non-negative and the reference sip size must be positive.");
   if (!Number.isFinite(config.solidGapMin) || config.solidGapMin < 0 || !Number.isFinite(config.rollingWindowMin) || config.rollingWindowMin <= 0) errors.push("Spacing must be non-negative and the rolling window must be positive.");
@@ -93,6 +94,7 @@ export function validateConfig(config) {
     if (!Number.isFinite(item.carbs) || item.carbs < 0 || !Number.isFinite(item.sodium) || item.sodium < 0 || !Number.isFinite(item.portion) || item.portion <= 0 || item.portion > 1 || !Number.isFinite(item.stock) || item.stock < 0 || !Number.isFinite(item.waterNeededMl) || item.waterNeededMl < 0 || !Number.isFinite(item.minGapMin) || item.minGapMin < 0) {
       errors.push(`${item.label}: nutrients, stock, portion, water, or spacing are invalid.`);
     }
+    if (item.bought !== undefined && typeof item.bought !== "boolean") errors.push(`${item.label}: "bought" must be true or false.`);
   }
   return errors;
 }

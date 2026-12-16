@@ -24,6 +24,8 @@ export interface NutritionSolid {
   portion: number;
   waterNeededMl: number;
   minGapMin: number;
+  /** Bought on the route rather than carried from the start. Absent means carried. */
+  bought?: boolean;
 }
 
 /** One bottle. Bottles are drunk in list order, one sip per sip slot. */
@@ -38,6 +40,8 @@ export interface NutritionBottle {
   sodium: number;
   /** Whole number of sips the bottle is split into. */
   sips: number;
+  /** Bought on the route (e.g. a soda) rather than mixed from what's carried. Absent means carried. */
+  bought?: boolean;
 }
 
 /**
@@ -45,9 +49,9 @@ export interface NutritionBottle {
  * packed (it is added with a stock of 1). The vest is never saved.
  */
 export type NutritionSavedItem =
-  | { id: string; kind: "bottle"; label?: string; volumeMl: number; carbs: number; sodium: number; sips: number }
-  | { id: string; kind: "solid"; label: string; carbs: number; sodium: number; portion: 1 | 0.5; minGapMin: number }
-  | { id: string; kind: "salt"; label: string; sodium: number; minGapMin: number };
+  | { id: string; kind: "bottle"; label?: string; volumeMl: number; carbs: number; sodium: number; sips: number; bought?: boolean }
+  | { id: string; kind: "solid"; label: string; carbs: number; sodium: number; portion: 1 | 0.5; minGapMin: number; bought?: boolean }
+  | { id: string; kind: "salt"; label: string; sodium: number; minGapMin: number; bought?: boolean };
 
 export interface NutritionConfig {
   durationMin: number;

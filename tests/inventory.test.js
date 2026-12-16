@@ -217,9 +217,9 @@ test("saved items pack one unit at a time, and bad stored entries are dropped", 
 
   const state = emptyInventory();
   const ids = saved.map((item) => addSaved(state, item));
-  assert.deepEqual(state.bottles, [{ id: ids[0], label: "", volumeMl: 500, carbs: 60, sodium: 400, sips: 10 }]);
+  assert.deepEqual(state.bottles, [{ id: ids[0], label: "", volumeMl: 500, carbs: 60, sodium: 400, sips: 10, bought: false }]);
   assert.equal(state.salts[0].stock, 1);
-  assert.deepEqual({ ...state.solids[0], id: undefined }, { id: undefined, label: "Bar", type: "solid", carbs: 40, sodium: 100, stock: 1, portion: 0.5, minGapMin: 45 });
+  assert.deepEqual({ ...state.solids[0], id: undefined }, { id: undefined, label: "Bar", type: "solid", carbs: 40, sodium: 100, stock: 1, portion: 0.5, minGapMin: 45, bought: false });
 
   const html = renderInventory(state, null, "ml", { saved, canSave: true });
   assert.match(html, /<option value="saved:a">Bottle · 500 ml · 60 g · 400 mg<\/option>/);
@@ -277,7 +277,7 @@ test("bottles can be named drinks and keep their number in the drinking order", 
   // Saved bottles keep their name; two unnamed bottles never clash on name.
   let saved = saveItem([], state, soda).items;
   assert.equal(saved[0].label, "Sprite");
-  assert.equal(savedLabel(saved[0], "floz"), "Sprite · 20 fl oz · 65 g · 70 mg");
+  assert.equal(savedLabel(saved[0], "floz"), "Sprite · 20 fl oz · 65 g · 70 mg · bought", "a soda is bought on the route");
   saved = saveItem(saved, state, mix).items;
   const other = pack(state, "bottle", { ...MIX, carbs: "90" });
   const second = saveItem(saved, state, other);
@@ -312,9 +312,9 @@ test("editors keep carbs, sodium and the count in the same columns, colored like
     return [...editor.matchAll(/<div class="pack-fields">([\s\S]*?)<\/div>/g)]
       .map((match) => [...match[1].matchAll(/data-field="(\w+)"/g)].map((field) => field[1]));
   };
-  assert.deepEqual(rows(bottle), [["label", "volumeMl"], ["carbs", "sodium", "sips"]]);
-  assert.deepEqual(rows(gel), [["label"], ["carbs", "sodium", "stock"], ["portion", "minGapMin"]]);
-  assert.deepEqual(rows(salt), [["label"], ["sodium", "stock"]]);
+  assert.deepEqual(rows(bottle), [["label", "volumeMl"], ["carbs", "sodium", "sips"], ["bought"]]);
+  assert.deepEqual(rows(gel), [["label"], ["carbs", "sodium", "stock"], ["portion", "minGapMin"], ["bought"]]);
+  assert.deepEqual(rows(salt), [["label"], ["sodium", "stock"], ["bought"]]);
   state.editing = bottle;
   const html = renderInventory(state, null);
   assert.match(html, /<label class="nutrient-carbs">Carbs/);
@@ -328,4 +328,37 @@ test("mixNote gives a bottle's strength and flags a very salty mix without calli
   assert.equal(mixNote({ volumeMl: 750, carbs: 60, sodium: 750 }), "Mix: 8% carbs · 1,000 mg/L sodium.");
   assert.match(mixNote({ volumeMl: 500, carbs: 40, sodium: 1500 }), /^Mix: 8% carbs · 3,000 mg\/L sodium\. Saltier than most sports drinks/);
   assert.equal(mixNote({ volumeMl: 0, carbs: 40, sodium: 100 }), "Enter its volume to see how strong the mix is.");
+});
+
+test("items are carried from the start unless marked bought on the route", () => {
+  const state = emptyInventory();
+  const mix = pack(state, "bottle", MIX);
+  const soda = addPreset(state, "soda");
+  const gel = pack(state, "gel", { carbs: "45" });
+  const salt = addPreset(state, "salt");
+  assert.deepEqual([mix, soda, gel, salt].map((id) => findItem(state, id).bought), [false, true, false, false]);
+  setField(state, gel, "bought", "1");
+  assert.equal(findItem(state, gel).bought, true);
+  assert.match(itemSummary(state, gel), / · bought$/);
+  setField(state, gel, "bought", "0");
+
+  const config = inventoryConfig(state);
+  assert.deepEqual(config.bottles.map((b) => b.bought), [undefined, true], "plans store only bought: true");
+  assert.deepEqual(config.solids.map((item) => "bought" in item), [false, false]);
+  assert.deepEqual(validateConfig({ durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30, concentrationCapPct: 12, rollingWindowMin: 60, targets: createDefaultTargets(60), vestVolumeMl: 0, vestSipMl: 30, ...config }), []);
+  assert.deepEqual(inventoryFromConfig(config).bottles.map((b) => b.bought), [false, true]);
+  const bad = { ...config, bottles: [{ ...config.bottles[0], bought: "yes" }] };
+  assert.match(validateConfig({ durationMin: 60, slotMin: 10, offsetMin: 5, solidGapMin: 30, concentrationCapPct: 12, rollingWindowMin: 60, targets: createDefaultTargets(60), vestVolumeMl: 0, vestSipMl: 30, ...bad }).join(" "), /"bought" must be true or false/);
+
+  // Saved items keep it; older saves without it count as carried and match a carried item.
+  const saved = saveItem([], state, soda).items;
+  assert.equal(saved[0].bought, true);
+  assert.equal(findItem(state, addSaved(state, saved[0])).bought, true);
+  const older = normalizeSavedItems([{ kind: "solid", label: "Gel", carbs: 45, sodium: 0, portion: 1, minGapMin: 0 }]);
+  assert.ok(!("bought" in older[0]));
+  assert.ok(findSaved(older, savedValues(state, gel)), "a carried gel matches an older save");
+  assert.equal(updateSaved(saved, saved[0].id, { ...saved[0], bought: 0 }).items[0].bought, undefined);
+
+  state.editing = mix;
+  assert.match(renderInventory(state, null), /<option value="0" selected>Mix carried from the start<\/option><option value="1">Bought on the route<\/option>/);
 });

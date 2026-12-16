@@ -16,17 +16,17 @@ export const DEFAULT_VEST_SIP_ML = 30;
  * 20 oz / 450 ml bottles; riders should check the label.
  */
 export const PRESETS = {
-  bottle: { group: "bottles", label: "Mix bottle", make: () => ({ label: "", volumeMl: NaN, carbs: 0, sodium: 0, sips: 12 }) },
-  "sports-drink": { group: "bottles", label: "Sports drink", make: () => ({ label: "Sports drink", volumeMl: 591, carbs: 36, sodium: 270, sips: 12 }) },
-  soda: { group: "bottles", label: "Soda", make: () => ({ label: "Soda", volumeMl: 591, carbs: 65, sodium: 70, sips: 12 }) },
-  juice: { group: "bottles", label: "Juice", make: () => ({ label: "Juice", volumeMl: 450, carbs: 50, sodium: 10, sips: 10 }) },
-  water: { group: "bottles", label: "Plain water", make: () => ({ label: "Water", volumeMl: 621, carbs: 0, sodium: 0, sips: 12 }) },
-  gel: { group: "solids", label: "Gels", make: () => ({ label: "Gel", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
-  chew: { group: "solids", label: "Chews", make: () => ({ label: "Chews", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 0.5, minGapMin: 0 }) },
-  "other-solid": { group: "solids", label: "Other solid", make: () => ({ label: "Other solid", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0 }) },
+  bottle: { group: "bottles", label: "Mix bottle", make: () => ({ label: "", volumeMl: NaN, carbs: 0, sodium: 0, sips: 12, bought: false }) },
+  "sports-drink": { group: "bottles", label: "Sports drink", make: () => ({ label: "Sports drink", volumeMl: 591, carbs: 36, sodium: 270, sips: 12, bought: true }) },
+  soda: { group: "bottles", label: "Soda", make: () => ({ label: "Soda", volumeMl: 591, carbs: 65, sodium: 70, sips: 12, bought: true }) },
+  juice: { group: "bottles", label: "Juice", make: () => ({ label: "Juice", volumeMl: 450, carbs: 50, sodium: 10, sips: 10, bought: true }) },
+  water: { group: "bottles", label: "Plain water", make: () => ({ label: "Water", volumeMl: 621, carbs: 0, sodium: 0, sips: 12, bought: false }) },
+  gel: { group: "solids", label: "Gels", make: () => ({ label: "Gel", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0, bought: false }) },
+  chew: { group: "solids", label: "Chews", make: () => ({ label: "Chews", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 0.5, minGapMin: 0, bought: false }) },
+  "other-solid": { group: "solids", label: "Other solid", make: () => ({ label: "Other solid", type: "solid", carbs: 0, sodium: 0, stock: 1, portion: 1, minGapMin: 0, bought: false }) },
   vest: { group: "extras", label: "Hydration Vest", make: () => ({ volumeMl: 2000, sipMl: DEFAULT_VEST_SIP_ML }) },
-  salt: { group: "extras", label: "Salt tabs", make: () => ({ label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 4, portion: 1, minGapMin: 0 }) },
-  "other-sodium": { group: "extras", label: "Other (sodium only)", make: () => ({ label: "Electrolyte", type: "salt", carbs: 0, sodium: 200, stock: 2, portion: 1, minGapMin: 0 }) },
+  salt: { group: "extras", label: "Salt tabs", make: () => ({ label: "Salt tab", type: "salt", carbs: 0, sodium: 250, stock: 4, portion: 1, minGapMin: 0, bought: false }) },
+  "other-sodium": { group: "extras", label: "Other (sodium only)", make: () => ({ label: "Electrolyte", type: "salt", carbs: 0, sodium: 200, stock: 2, portion: 1, minGapMin: 0, bought: false }) },
 };
 
 const GROUPS = [
@@ -125,19 +125,23 @@ export function setField(state, id, field, raw, units = "ml") {
   const item = findItem(state, id);
   if (!item || !(field in item)) return;
   if (field === "label") item[field] = String(raw);
+  else if (field === "bought") item[field] = raw === true || raw === "1" || raw === "true";
   else if (raw === "") item[field] = NaN;
   else item[field] = VOLUME_FIELDS.has(field) ? fromDisplay(Number(raw), units) : Number(raw);
 }
 
+/** Plans store `bought: true` only; an item without it is carried from the start. */
+const boughtFlag = (bought) => (bought ? { bought: true } : {});
+
 /** The inventory part of a NutritionConfig. */
 export function inventoryConfig(state) {
   return {
-    bottles: state.bottles.map(({ id, label, volumeMl, carbs, sodium, sips }) => ({
-      id, ...(label?.trim() ? { label: label.trim() } : {}), volumeMl, carbs, sodium, sips,
+    bottles: state.bottles.map(({ id, label, volumeMl, carbs, sodium, sips, bought }) => ({
+      id, ...(label?.trim() ? { label: label.trim() } : {}), volumeMl, carbs, sodium, sips, ...boughtFlag(bought),
     })),
     solids: [
-      ...state.solids.map((item) => ({ ...item, waterNeededMl: waterNeededForCarbs(item.carbs) })),
-      ...state.salts.map((item) => ({ ...item, carbs: 0, portion: 1, waterNeededMl: 0 })),
+      ...state.solids.map(({ bought, ...item }) => ({ ...item, waterNeededMl: waterNeededForCarbs(item.carbs), ...boughtFlag(bought) })),
+      ...state.salts.map(({ bought, ...item }) => ({ ...item, carbs: 0, portion: 1, waterNeededMl: 0, ...boughtFlag(bought) })),
     ],
     vestVolumeMl: state.vest ? state.vest.volumeMl : 0,
     vestSipMl: state.vest ? state.vest.sipMl : DEFAULT_VEST_SIP_ML,
@@ -152,11 +156,12 @@ export function inventoryFromConfig(config) {
       id: typeof bottle.id === "string" && bottle.id ? bottle.id : `bottle-${index + 1}`,
       label: typeof bottle.label === "string" ? bottle.label : "",
       volumeMl: bottle.volumeMl, carbs: bottle.carbs, sodium: bottle.sodium, sips: bottle.sips,
+      bought: bottle.bought === true,
     });
   }
   for (const [index, item] of (config.solids ?? []).entries()) {
     const { waterNeededMl, ...rest } = item;
-    const entry = { ...rest, id: typeof item.id === "string" && item.id ? item.id : `item-${index + 1}` };
+    const entry = { ...rest, id: typeof item.id === "string" && item.id ? item.id : `item-${index + 1}`, bought: item.bought === true };
     (item.type === "salt" ? state.salts : state.solids).push(entry);
   }
   if (config.vestVolumeMl > 0) state.vest = { volumeMl: config.vestVolumeMl, sipMl: config.vestSipMl ?? DEFAULT_VEST_SIP_ML };
@@ -222,10 +227,26 @@ function num(value) {
  * not saved: there is only ever one.
  */
 const SAVED_FIELDS = {
-  bottle: ["label", "volumeMl", "carbs", "sodium", "sips"],
-  solid: ["label", "carbs", "sodium", "portion", "minGapMin"],
-  salt: ["label", "sodium", "minGapMin"],
+  bottle: ["label", "volumeMl", "carbs", "sodium", "sips", "bought"],
+  solid: ["label", "carbs", "sodium", "portion", "minGapMin", "bought"],
+  salt: ["label", "sodium", "minGapMin", "bought"],
 };
+
+/** A saved field's value from any source: names trimmed; `bought` true or left out (older saves have none). */
+function savedField(field, value) {
+  if (field === "label") return String(value ?? "").trim();
+  if (field === "bought") return value === true || value === 1 ? true : undefined;
+  return value;
+}
+
+/** Fill `values` with the saved fields of `kind` read from `source`, leaving out an unset `bought`. */
+function readSavedFields(values, kind, source) {
+  for (const field of SAVED_FIELDS[kind]) {
+    const value = savedField(field, source[field]);
+    if (value !== undefined || field !== "bought") values[field] = value;
+  }
+  return values;
+}
 const SAVED_GROUP = { bottle: "bottles", solid: "solids", salt: "extras" };
 
 /** The saved-item kind of a packed item, or null for the vest. */
@@ -241,7 +262,7 @@ export function savedValues(state, id) {
   if (!kind) return null;
   const item = findItem(state, id);
   const values = { kind };
-  for (const field of SAVED_FIELDS[kind]) values[field] = field === "label" ? String(item.label ?? "").trim() : item[field];
+  readSavedFields(values, kind, item);
   return values;
 }
 
@@ -267,7 +288,9 @@ const sameName = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? 
 
 function sameValues(a, b) {
   if (a.kind !== b.kind) return false;
-  return SAVED_FIELDS[a.kind].every((field) => (field === "label" ? sameName(a.label, b.label) : a[field] === b[field]));
+  return SAVED_FIELDS[a.kind].every((field) => (
+    field === "label" ? sameName(a.label, b.label) : field === "bought" ? Boolean(a.bought) === Boolean(b.bought) : a[field] === b[field]
+  ));
 }
 
 /** The saved item with exactly these values, if any. */
@@ -293,7 +316,7 @@ export function normalizeSavedItems(list) {
     const fields = SAVED_FIELDS[entry?.kind];
     if (!fields) continue;
     const values = { kind: entry.kind };
-    for (const field of fields) values[field] = field === "label" ? String(entry.label ?? "").trim() : entry[field];
+    readSavedFields(values, entry.kind, entry);
     if (savedItemProblem(values) || findSaved(out, values)) continue;
     const id = typeof entry.id === "string" && entry.id && !out.some((item) => item.id === entry.id) ? entry.id : nextSavedId(out);
     out.push({ id, ...values });
@@ -348,7 +371,7 @@ export function updateSaved(saved, savedId, values) {
   const current = saved.find((item) => item.id === savedId);
   if (!current) return { error: "That saved item no longer exists." };
   const next = { kind: current.kind };
-  for (const field of SAVED_FIELDS[current.kind]) next[field] = field === "label" ? String(values.label ?? "").trim() : values[field];
+  readSavedFields(next, current.kind, values);
   const problem = savedItemProblem(next);
   if (problem) return { error: problem };
   const twin = saved.find((item) => item.id !== savedId && sameValues(item, next));
@@ -397,25 +420,26 @@ export function savedItemsExport(saved) {
 /** Pack one of a saved item; returns the new packed item's id. */
 export function addSaved(state, savedItem) {
   if (savedItem.kind === "bottle") {
-    const item = { id: nextId(state, "bottle"), label: savedItem.label ?? "", volumeMl: savedItem.volumeMl, carbs: savedItem.carbs, sodium: savedItem.sodium, sips: savedItem.sips };
+    const item = { id: nextId(state, "bottle"), label: savedItem.label ?? "", volumeMl: savedItem.volumeMl, carbs: savedItem.carbs, sodium: savedItem.sodium, sips: savedItem.sips, bought: savedItem.bought === true };
     state.bottles.push(item);
     return item.id;
   }
   if (savedItem.kind === "salt") {
-    const item = { id: nextId(state, "sodium"), label: savedItem.label, type: "salt", carbs: 0, sodium: savedItem.sodium, stock: 1, portion: 1, minGapMin: savedItem.minGapMin };
+    const item = { id: nextId(state, "sodium"), label: savedItem.label, type: "salt", carbs: 0, sodium: savedItem.sodium, stock: 1, portion: 1, minGapMin: savedItem.minGapMin, bought: savedItem.bought === true };
     state.salts.push(item);
     return item.id;
   }
-  const item = { id: nextId(state, "solid"), label: savedItem.label, type: "solid", carbs: savedItem.carbs, sodium: savedItem.sodium, stock: 1, portion: savedItem.portion, minGapMin: savedItem.minGapMin };
+  const item = { id: nextId(state, "solid"), label: savedItem.label, type: "solid", carbs: savedItem.carbs, sodium: savedItem.sodium, stock: 1, portion: savedItem.portion, minGapMin: savedItem.minGapMin, bought: savedItem.bought === true };
   state.solids.push(item);
   return item.id;
 }
 
 /** "Bottle · 21 fl oz · 105 g · 1,200 mg", "Sprite · 20 fl oz · …", "Gel · 45 g · 0 mg", "Salt tab · 250 mg". */
 export function savedLabel(item, units = "ml") {
-  if (item.kind === "bottle") return `${item.label || "Bottle"} · ${formatVolume(item.volumeMl, units)} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg`;
-  if (item.kind === "salt") return `${item.label} · ${formatAmount(item.sodium)} mg`;
-  return `${item.label} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg${item.portion === 0.5 ? " · half" : ""}`;
+  const bought = item.bought ? " · bought" : "";
+  if (item.kind === "bottle") return `${item.label || "Bottle"} · ${formatVolume(item.volumeMl, units)} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg${bought}`;
+  if (item.kind === "salt") return `${item.label} · ${formatAmount(item.sodium)} mg${bought}`;
+  return `${item.label} · ${formatAmount(item.carbs)} g · ${formatAmount(item.sodium)} mg${item.portion === 0.5 ? " · half" : ""}${bought}`;
 }
 
 /* ---------- rendering ---------- */
@@ -450,9 +474,10 @@ export function itemSummary(state, id, units = "ml") {
   const f = formatAmount;
   const v = (ml) => formatVolume(ml, units);
   if (id === "vest") return `${v(item.volumeMl)} water · ${v(item.sipMl)} sips`;
-  if (state.bottles.includes(item)) return `${v(item.volumeMl)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${f(item.sips)} sips`;
-  if (item.type === "salt") return `×${f(item.stock)} · ${f(item.sodium)} mg`;
-  return `×${f(item.stock)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${portionText(item.portion)}`;
+  const bought = item.bought ? " · bought" : "";
+  if (state.bottles.includes(item)) return `${v(item.volumeMl)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${f(item.sips)} sips${bought}`;
+  if (item.type === "salt") return `×${f(item.stock)} · ${f(item.sodium)} mg${bought}`;
+  return `×${f(item.stock)} · ${f(item.carbs)} g · ${f(item.sodium)} mg · ${portionText(item.portion)}${bought}`;
 }
 
 /**
@@ -501,6 +526,12 @@ export function waterNote(carbs, units = "ml") {
   return `About ${formatVolume(waterNeededForCarbs(carbs), units)} of vest water after each whole one.`;
 }
 
+/** Where an item comes from: carried from the start (the pack list) or bought on the route. */
+function sourceField(bought, attribute, bottle = false) {
+  const carried = bottle ? "Mix carried from the start" : "Carried from the start";
+  return `<label class="pack-field-wide">Source <span class="unit">carried items make the pack list</span><select ${attribute}><option value="0"${bought ? "" : " selected"}>${carried}</option><option value="1"${bought ? " selected" : ""}>Bought on the route</option></select></label>`;
+}
+
 function editor(state, id, units) {
   const item = findItem(state, id);
   const eid = escapeHtml(id);
@@ -518,13 +549,15 @@ function editor(state, id, units) {
       numberField(id, "carbs", 'Carbs <span class="unit">g / bottle</span>', item.carbs),
       numberField(id, "sodium", 'Sodium <span class="unit">mg / bottle</span>', item.sodium),
       numberField(id, "sips", 'Sips <span class="unit">per bottle</span>', item.sips, 'min="1" max="48" step="1"'),
-    ) + `<p class="pack-note" data-mix>${escapeHtml(mixNote(item))}</p>`;
+    ) + fieldRow(sourceField(item.bought, `data-id="${eid}" data-field="bought"`, true))
+      + `<p class="pack-note" data-mix>${escapeHtml(mixNote(item))}</p>`;
   } else {
     const name = fieldRow(`<label class="pack-field-wide">Name <span class="unit">shown in cues</span><input type="text" maxlength="40" value="${escapeHtml(item.label ?? "")}" data-id="${eid}" data-field="label"></label>`);
     const stock = numberField(id, "stock", 'Stock <span class="unit">whole units</span>', item.stock, 'min="0" step="1"');
     if (item.type === "salt") {
       // No carbs: sodium keeps its column so it lines up with every other item.
-      rows = name + fieldRow(numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium, undefined, "pack-col-2"), stock);
+      rows = name + fieldRow(numberField(id, "sodium", 'Sodium <span class="unit">mg each</span>', item.sodium, undefined, "pack-col-2"), stock)
+        + fieldRow(sourceField(item.bought, `data-id="${eid}" data-field="bought"`));
     } else {
       rows = name
         + fieldRow(
@@ -536,6 +569,7 @@ function editor(state, id, units) {
           `<label>Portion <span class="unit">per cue</span><select data-id="${eid}" data-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`,
           numberField(id, "minGapMin", 'Minimum gap <span class="unit">minutes; 0 uses the general gap</span>', item.minGapMin),
         )
+        + fieldRow(sourceField(item.bought, `data-id="${eid}" data-field="bought"`))
         + `<p class="pack-note" data-water>${escapeHtml(waterNote(item.carbs, units))}</p>`;
     }
   }
@@ -658,18 +692,20 @@ function savedEditor(item, units, error) {
       num("carbs", 'Carbs <span class="unit">g / bottle</span>'),
       num("sodium", 'Sodium <span class="unit">mg / bottle</span>'),
       num("sips", 'Sips <span class="unit">per bottle</span>', 'min="1" max="48" step="1"'),
-    );
+    ) + fieldRow(sourceField(item.bought, 'data-saved-field="bought"', true));
   } else if (item.kind === "salt") {
     rows = name("shown in cues")
       + fieldRow(num("sodium", 'Sodium <span class="unit">mg each</span>', undefined, "pack-col-2"))
-      + fieldRow(gap("minutes"));
+      + fieldRow(gap("minutes"))
+      + fieldRow(sourceField(item.bought, 'data-saved-field="bought"'));
   } else {
     rows = name("shown in cues")
       + fieldRow(num("carbs", 'Carbs <span class="unit">g each</span>'), num("sodium", 'Sodium <span class="unit">mg each</span>'))
       + fieldRow(
         `<label>Portion <span class="unit">per cue</span><select data-saved-field="portion"><option value="1"${item.portion === 1 ? " selected" : ""}>Whole</option><option value="0.5"${item.portion === 0.5 ? " selected" : ""}>Half</option></select></label>`,
         gap("minutes; 0 uses the general gap"),
-      );
+      )
+      + fieldRow(sourceField(item.bought, 'data-saved-field="bought"'));
   }
   const problem = error ? `<p class="pack-advice" role="alert">${escapeHtml(error)}</p>` : "";
   return `<div class="pack-editor" data-saved-form="${sid}">${rows}${problem}

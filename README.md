@@ -101,6 +101,11 @@ Without `onSavedItemsChange`, embedded planners hide ☆ and the list (items in
 `savedItems` can still be packed). Invalid or duplicate entries are dropped;
 `savedItems` that is not an array throws.
 
+Each bottle, solid and salt item has a **Source**: carried from the start
+(the default) or bought on the route. Plans and saved items store
+`bought: true` only for bought items, so a host can total what to pack from
+everything else. Soda, sports-drink and juice presets start as bought.
+
 ### Units
 
 Volumes display in millilitres (`"ml"`, the default) or US fluid ounces
