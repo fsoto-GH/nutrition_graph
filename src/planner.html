@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f4ef" />
+    <meta name="description" content="Plan ultra-cycling fuel, sodium, and hydration by the minute." />
+    <title>Fuel &amp; Hydration Planner</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Fuel Plan home">
+          <span class="brand-mark" aria-hidden="true">F</span>
+          <span>FIELDNOTES <small>ENDURANCE LAB</small></span>
+        </a>
+        <span class="topbar-note"><span class="status-dot"></span> LOCAL PLAN · NO ACCOUNT</span>
+      </header>
+
+      <section class="hero">
+        <div>
+          <p class="eyebrow">MISHIGAMI 2027 / SPLIT BUILDER</p>
+          <h1>Fuel the miles.<br /><em>Not the guesswork.</em></h1>
+          <p class="hero-copy">Build a time-based plan that balances carbs, sodium, and fluid with what you can actually carry.</p>
+        </div>
+        <div class="hero-stamp"><span>RIDE<br />READY</span><strong>01</strong></div>
+      </section>
+
+      <form id="planner-form">
+        <div class="units-bar">
+          <div><strong>Units for this plan</strong><p>Applies to every volume, from targets to cues. Plans are saved in ml.</p></div>
+          <div class="units-toggle" role="group" aria-label="Volume units">
+            <button type="button" data-units="ml" aria-pressed="true">ml</button>
+            <button type="button" data-units="floz" aria-pressed="false">fl oz</button>
+          </div>
+        </div>
+        <section class="panel setup-panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">01 / YOUR SPLIT</p><h2>Set the conditions</h2></div>
+            <span class="micro-copy">Inputs stay in this browser</span>
+          </div>
+
+          <div class="input-grid stint-grid">
+            <label>Duration <span class="unit">hours</span><input id="duration" name="duration" type="number" min="0.016666666666666666" max="24" step="any" value="6" required /></label>
+            <label>Sip cadence <span class="unit">minutes</span><input id="slot" name="slot" type="number" min="1" max="60" step="1" value="10" required /></label>
+            <label>Solid offset <span class="unit">minutes after sip</span><input id="offset" name="offset" type="number" min="0.01" step="any" value="5" required /></label>
+            <label>Minimum solid gap <span class="unit">minutes</span><input id="solid-gap" name="solid-gap" type="number" min="0" max="180" step="any" value="30" required /></label>
+          </div>
+
+          <div class="target-heading">
+            <div><h3>Hourly target curve</h3><p>Edit any hour to plan for climbs, heat, or changing effort.</p></div>
+            <div class="target-actions">
+              <button type="button" class="text-button" id="save-targets">Save as my targets</button>
+              <button type="button" class="text-button" id="reset-targets">Reset to defaults ↺</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="target-table">
+              <thead><tr><th>TIME</th><th class="th-carbs">CARBS <span>g/h</span></th><th class="th-sodium">SODIUM <span>mg/h</span></th><th class="th-fluid">FLUID <span id="fluid-rate-unit">ml/h</span></th></tr></thead>
+              <tbody id="target-rows"></tbody>
+            </table>
+          </div>
+          <details class="advanced-rules sweat-test">
+            <summary>Sweat test</summary>
+            <p class="rule-note">Have sweat-test results? Turn them into fluid and sodium targets.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Sweat rate <span class="unit" id="sweat-rate-unit">L / hour, optional</span><input id="sweat-rate" type="number" min="0" step="any" placeholder="Not tested" /></label>
+              <label>Sweat sodium <span class="unit">mg / L, optional</span><input id="sweat-sodium" type="number" min="0" step="any" placeholder="Not tested" /></label>
+              <label>Allowed fluid deficit <span class="unit" id="allowed-deficit-unit">L / split</span><input id="allowed-deficit" type="number" min="0" step="any" placeholder="Optional" /></label>
+              <label>Sodium replaced <span class="unit">% of sweat sodium</span><input id="sodium-share" type="number" min="0" max="100" step="any" value="100" /></label>
+            </div>
+            <div class="sweat-estimate-row"><button type="button" class="text-button" id="apply-sweat-estimate">Apply sweat estimate to targets ↗</button><p class="rule-note">Uses sweat rate minus allowed deficit for fluid, and sweat rate × sweat sodium × sodium replaced for sodium. Review the hourly curve after applying.</p></div>
+            <p class="rule-note">The allowed deficit is for this split only, spread evenly over its hours. A ride with several splits allows it again in each one. Example: 1.0 L/h sweat and a 0.6 L deficit over a 3 h split give 1000 − 600 ÷ 3 = 800 ml/h; three such splits end about 1.8 L down.</p>
+          </details>
+          <details class="advanced-rules make-up" id="make-up-rules">
+            <summary>Made up at the stop</summary>
+            <p class="rule-note">Can't carry enough for a long stretch? Let this split end short by up to these amounts, to eat and drink at the stop that ends it. The plan still aims for the full targets when what you carry allows.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Carbs <span class="unit">g, optional</span><input id="make-up-carbs" type="number" min="0" step="any" placeholder="0" /></label>
+              <label>Sodium <span class="unit">mg, optional</span><input id="make-up-sodium" type="number" min="0" step="any" placeholder="0" /></label>
+              <label>Fluid <span class="unit" id="make-up-fluid-unit">ml, optional</span><input id="make-up-fluid" type="number" min="0" step="any" placeholder="0" /></label>
+            </div>
+            <p class="rule-note">Fluid here comes on top of any allowed fluid deficit from the sweat test.</p>
+          </details>
+          <details class="advanced-rules absorption-limits">
+            <summary>Absorption limits</summary>
+            <p class="rule-note">How concentrated your drinking can get. Carbs eaten count against the fluid drunk around them.</p>
+            <div class="input-grid stint-grid rule-grid">
+              <label>Concentration cap <span class="unit">% carbs by fluid</span><input id="concentration-cap" type="number" min="5" max="30" step="any" value="12" /></label>
+              <label>Rolling window <span class="unit">minutes</span><input id="rolling-window" type="number" min="10" max="240" step="any" value="60" /></label>
+            </div>
+          </details>
+        </section>
+
+        <section class="panel inventory-panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">02 / WHAT YOU CARRY</p><h2>Pack your fuel</h2></div>
+            <span class="micro-copy">Nutrients are per serving</span>
+          </div>
+          <div id="inventory" class="inventory"></div>
+        </section>
+
+        <div class="action-row">
+          <div><span class="action-kicker">PLAN THE SPLIT</span><p>Preview instantly, or optimize all three target curves.</p></div>
+          <div class="action-buttons">
+            <button type="button" id="preview-button" class="button button-secondary">Greedy preview</button>
+            <button type="submit" id="optimize-button" class="button button-primary"><span>Optimize plan</span><span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+      </form>
+
+      <p id="status-message" class="status-message" role="status" aria-live="polite"></p>
+      <section id="results" class="results" aria-live="polite" hidden>
+        <div class="section-heading result-heading">
+          <div><p class="eyebrow">03 / YOUR SCHEDULE</p><h2 id="result-title">A plan you can follow</h2></div>
+          <div class="result-actions"><button type="button" class="button button-secondary" id="print-cues">Print cue strip</button><button type="button" class="button button-secondary" id="copy-alerts">Copy Coros alerts</button><button type="button" class="button button-secondary" id="download-cues">Download cue strip</button></div>
+        </div>
+        <div id="diagnostics" class="diagnostics" hidden></div>
+        <div id="plan-notes" class="plan-notes" hidden></div>
+        <div id="summary" class="summary-grid"></div>
+        <p id="fuel-end" class="fuel-end" hidden></p>
+        <div class="chart-grid">
+          <article class="chart-card"><div class="chart-title"><h3>Carbohydrates</h3><span class="chart-unit">grams</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-carbs"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Sodium</h3><span class="chart-unit">milligrams</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-sodium"></div></article>
+          <article class="chart-card"><div class="chart-title"><h3>Fluid</h3><span class="chart-unit" id="fluid-chart-unit">milliliters</span><span class="chart-readout" data-readout aria-live="polite"></span></div><div id="chart-fluid"></div></article>
+        </div>
+        <article class="schedule-card">
+          <div class="schedule-header"><div><p class="eyebrow">ON THE BIKE</p><h3>Timed cues</h3></div><span id="event-count" class="micro-copy"></span></div>
+          <div class="timeline-scroll" role="region" aria-label="Fuel timeline; scroll horizontally to see the full split" tabindex="0">
+            <div class="timeline" id="fuel-timeline">
+              <div class="timeline-label">Bottle sips</div>
+              <div class="bottle-lane" id="bottle-lane"></div>
+              <div class="timeline-label">Gels &amp; chews</div>
+              <div class="solid-lane" id="solid-lane"></div>
+              <div class="timeline-axis"><span>0:00</span><span id="timeline-end"></span></div>
+            </div>
+          </div>
+          <div id="cue-strip" class="cue-strip"></div>
+        </article>
+        <p class="fine-print">Planning aid only. Confirm product labels and practice your fueling strategy in training.</p>
+      </section>
+
+      <footer class="footer"><span>FIELDNOTES / FUEL PLANNER</span><span>BUILT FOR THE LONG WAY ROUND</span></footer>
+    </main>
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>
